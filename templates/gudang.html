@@ -1,0 +1,206 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h4 class="fw-bold mb-0"><i class="fa-solid fa-truck-ramp-box text-primary me-1"></i> Barang Masuk & Keluar Gudang</h4>
+    <div class="d-flex gap-2">
+        <a href="{{ url_for('export_excel', modul='gudang', tgl_dari=tgl_dari, tgl_sampai=tgl_sampai) }}" class="btn btn-success btn-sm px-3">
+            <i class="fa-solid fa-file-excel me-1"></i> Export Excel
+        </a>
+        <button class="btn btn-primary btn-sm px-3" data-bs-toggle="modal" data-bs-target="#modalGudang">
+            <i class="fa-solid fa-plus me-1"></i> Catat Transaksi
+        </button>
+    </div>
+</div>
+
+<div class="card p-3 mb-3">
+    <form method="GET" action="{{ url_for('gudang') }}" class="row g-2 align-items-end">
+        <div class="col-6 col-md-3">
+            <label class="form-label small fw-semibold text-muted mb-1">Dari Tanggal</label>
+            <input type="date" name="tgl_dari" value="{{ tgl_dari or '' }}" class="form-control form-control-sm">
+        </div>
+        <div class="col-6 col-md-3">
+            <label class="form-label small fw-semibold text-muted mb-1">Sampai Tanggal</label>
+            <input type="date" name="tgl_sampai" value="{{ tgl_sampai or '' }}" class="form-control form-control-sm">
+        </div>
+        <div class="col-12 col-md-auto d-flex gap-2">
+            <button type="submit" class="btn btn-primary btn-sm px-3"><i class="fa-solid fa-filter me-1"></i> Filter</button>
+            <a href="{{ url_for('gudang') }}" class="btn btn-light border btn-sm" title="Reset"><i class="fa-solid fa-rotate-left"></i></a>
+        </div>
+    </form>
+</div>
+
+{% if current_user.role == 'superadmin' %}
+<div class="row g-3 mb-4">
+    <div class="col-md-4">
+        <div class="card hover-lift p-4 text-white h-100" style="background: linear-gradient(135deg, #2563eb, #4f46e5);">
+            <div class="small opacity-75">Jenis Barang Tersedia</div>
+            <h2 class="fw-bold mb-1 mt-1">{{ jumlah_item_tersedia }}</h2>
+            <div class="small opacity-75">Rincian stok per item di tabel samping</div>
+        </div>
+    </div>
+    <div class="col-md-8">
+        <div class="card p-3 h-100">
+            <div class="fw-bold mb-2 small text-muted">Stok Tersedia per Barang</div>
+            <div class="table-responsive" style="max-height: 175px; overflow-y: auto;">
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead>
+                        <tr><th>Nama Barang</th><th class="text-end">Masuk</th><th class="text-end">Keluar</th><th class="text-end">Stok</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for s in stok_list %}
+                        <tr>
+                            <td class="fw-medium">{{ s.nama_barang }}</td>
+                            <td class="text-end text-success fw-semibold">{{ s.masuk }}</td>
+                            <td class="text-end text-danger fw-semibold">{{ s.keluar }}</td>
+                            <td class="text-end">
+                                <span class="badge rounded-pill bg-{{ 'success' if s.stok > 0 else 'secondary' }}">{{ s.stok }}</span>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="4" class="text-center text-muted small py-3">Belum ada transaksi gudang</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<div class="card p-3">
+    <div class="table-responsive">
+        <table class="table table-hover datatable align-middle mb-0">
+            <thead>
+                <tr><th>Gambar</th><th>Tanggal</th><th>Jenis</th><th>Nama Barang</th><th>Jumlah</th><th>Petugas</th><th>Ket</th></tr>
+            </thead>
+            <tbody>
+                {% for i in items %}
+                <tr>
+                    <td>
+                        {% if i.gambar %}
+                            <img src="{{ url_for('static', filename='uploads/' + i.gambar) }}" class="img-thumb" alt="{{ i.nama_barang }}">
+                        {% else %}<span class="text-muted small">-</span>{% endif %}
+                    </td>
+                    <td class="text-nowrap">{{ i.tanggal.strftime('%Y-%m-%d %H:%M') }}</td>
+                    <td>
+                        <span class="badge rounded-pill bg-{{ 'success-subtle text-success' if i.jenis=='Masuk' else 'danger-subtle text-danger' }} px-3 py-2">
+                            {{ i.jenis }}
+                        </span>
+                    </td>
+                    <td class="fw-semibold">{{ i.nama_barang }}</td>
+                    <td class="fw-bold">{{ i.jumlah }}</td>
+                    <td>{{ i.user.nama_lengkap }}</td>
+                    <td class="text-muted small">{{ i.keterangan or '-' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="modal fade" id="modalGudang" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="POST" enctype="multipart/form-data" class="modal-content border-0 rounded-4" id="formGudang">
+      <div class="modal-header border-0 pb-1">
+        <h5 class="modal-title fw-bold">Catat Barang Gudang</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <label class="small text-muted fw-semibold">Jenis Transaksi</label>
+        <select name="jenis" id="jenisTransaksi" class="form-select mb-3">
+            <option value="Masuk">Barang Masuk</option>
+            <option value="Keluar">Barang Keluar</option>
+        </select>
+
+        <div id="wrapDropdown">
+            <label class="small text-muted fw-semibold" id="labelDropdown">Pilih Barang dari Stok Tersedia</label>
+            <select name="nama_barang_dropdown" id="dropdownBarang" class="form-select mb-3">
+                <option value="" data-stok="0">-- Pilih Barang --</option>
+                {% for s in stok_tersedia_list %}
+                <option value="{{ s.nama_barang }}" data-stok="{{ s.stok }}">{{ s.nama_barang }} (Stok: {{ s.stok }})</option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div id="wrapBarangBaru" class="mb-3">
+            <label class="small text-muted fw-semibold">Atau Ketik Nama Barang Baru (Khusus Masuk)</label>
+            <input type="text" name="nama_barang_baru" id="inputBarangBaru" class="form-control" placeholder="Kosongkan jika memilih dari dropdown">
+        </div>
+
+        <div class="d-flex justify-content-between align-items-center mb-1">
+            <label class="small text-muted fw-semibold mb-0">Jumlah</label>
+            <small id="infoStokKeluar" class="text-primary fw-semibold d-none"></small>
+        </div>
+        <input type="number" name="jumlah" id="inputJumlah" class="form-control mb-3" min="1" placeholder="Jumlah" required>
+
+        <label class="small text-muted fw-semibold">Keterangan</label>
+        <textarea name="keterangan" class="form-control mb-3" rows="2" placeholder="Keterangan"></textarea>
+
+        <label class="small text-muted fw-semibold">Foto Bukti / Barang</label>
+        <input type="file" name="gambar" id="inputGambarGudang" class="form-control" accept="image/*">
+        <img id="previewGudang" class="mt-2 rounded-3 d-none" style="max-height:130px; object-fit:cover;" alt="Preview">
+      </div>
+      <div class="modal-footer border-0 pt-0">
+        <button type="submit" class="btn btn-primary w-100 py-2" id="btnSimpanGudang">Simpan Transaksi</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const jenisEl = document.getElementById('jenisTransaksi');
+    const dropdownEl = document.getElementById('dropdownBarang');
+    const wrapBaruEl = document.getElementById('wrapBarangBaru');
+    const inputBaruEl = document.getElementById('inputBarangBaru');
+    const labelDropdownEl = document.getElementById('labelDropdown');
+    const infoStokEl = document.getElementById('infoStokKeluar');
+    const jumlahEl = document.getElementById('inputJumlah');
+    const btnSimpanEl = document.getElementById('btnSimpanGudang');
+    const imgInput = document.getElementById('inputGambarGudang');
+    const imgPreview = document.getElementById('previewGudang');
+
+    imgInput.addEventListener('change', () => {
+        const f = imgInput.files[0];
+        if (!f) { imgPreview.classList.add('d-none'); return; }
+        imgPreview.src = URL.createObjectURL(f);
+        imgPreview.classList.remove('d-none');
+    });
+
+    function syncFormGudang() {
+        const isKeluar = jenisEl.value === 'Keluar';
+        if (isKeluar) {
+            wrapBaruEl.classList.add('d-none');
+            inputBaruEl.value = '';
+            labelDropdownEl.textContent = 'Pilih Barang Tersedia (Wajib)';
+            dropdownEl.required = true;
+
+            const opt = dropdownEl.options[dropdownEl.selectedIndex];
+            const stok = parseInt(opt?.dataset?.stok || '0', 10);
+            if (dropdownEl.value && stok > 0) {
+                infoStokEl.textContent = 'Maksimal keluar: ' + stok;
+                infoStokEl.classList.remove('d-none');
+                jumlahEl.max = stok;
+                btnSimpanEl.disabled = false;
+            } else {
+                infoStokEl.textContent = dropdownEl.options.length <= 1 ? 'Tidak ada stok tersedia' : 'Pilih barang terlebih dahulu';
+                infoStokEl.classList.remove('d-none');
+                jumlahEl.removeAttribute('max');
+                btnSimpanEl.disabled = dropdownEl.options.length <= 1;
+            }
+        } else {
+            wrapBaruEl.classList.remove('d-none');
+            labelDropdownEl.textContent = 'Pilih Barang yang Pernah Ada (Opsional)';
+            dropdownEl.required = false;
+            infoStokEl.classList.add('d-none');
+            jumlahEl.removeAttribute('max');
+            btnSimpanEl.disabled = false;
+        }
+    }
+
+    jenisEl.addEventListener('change', syncFormGudang);
+    dropdownEl.addEventListener('change', syncFormGudang);
+    syncFormGudang();
+});
+</script>
+{% endblock %}

@@ -1,0 +1,351 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h4 class="fw-bold mb-0"><i class="fa-solid fa-ticket text-primary me-1"></i> Tiket Pekerjaan & Work In Progress</h4>
+        <div class="text-muted small">Kelola tiket pekerjaan baru, penugasan PIC, prioritas, deadline, dan progress detail.</div>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        {% if current_user.role == 'superadmin' or monitor_karyawan_access %}
+        <a href="{{ url_for('monitor_tiket') }}" target="_blank" class="btn btn-dark btn-sm px-3">
+            <i class="fa-solid fa-tv me-1"></i> Tampilan Monitor Kantor
+        </a>
+        {% endif %}
+        {% if current_user.role == 'superadmin' %}
+        <form method="POST" action="{{ url_for('atur_akses_monitor_karyawan') }}" class="d-flex align-items-center px-2">
+            <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" role="switch" name="akses_karyawan" value="1"
+                       id="aksesMonitorKaryawan" onchange="this.form.submit()"
+                       {{ 'checked' if monitor_karyawan_access else '' }}>
+                <label class="form-check-label small" for="aksesMonitorKaryawan">Izinkan karyawan akses monitor</label>
+            </div>
+        </form>
+        {% endif %}
+        <a href="{{ url_for('export_excel', modul='tiket', tgl_dari=tgl_dari, tgl_sampai=tgl_sampai) }}" class="btn btn-success btn-sm px-3">
+            <i class="fa-solid fa-file-excel me-1"></i> Export Excel
+        </a>
+        {% if current_user.role == 'superadmin' %}
+        <button type="button" class="btn btn-primary btn-sm px-3" data-bs-toggle="modal" data-bs-target="#modalTiket">
+            <i class="fa-solid fa-plus me-1"></i> Buat Tiket Baru
+        </button>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Deadline Alert Bar -->
+{% if tiket_alerts %}
+<div class="alert alert-danger border-0 shadow-sm rounded-3 mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <div class="fw-bold">
+            <i class="fa-solid fa-bell fa-shake me-1"></i> Peringatan Deadline Tiket (Overdue / &le; 3 Hari Lagi)
+        </div>
+        <span class="badge rounded-pill bg-danger">{{ tiket_alerts|length }} Tiket</span>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        {% for a in tiket_alerts[:8] %}
+        <span class="badge bg-white text-dark border border-danger-subtle px-2 py-2 fw-normal">
+            <strong class="text-danger">{{ a.kode_tiket }}</strong> {{ a.judul }}
+            <span class="badge {{ 'bg-danger' if a.overdue else 'bg-warning text-dark' }} ms-1">
+                {{ 'Lewat ' ~ (a.sisa_hari * -1) ~ ' hari' if a.overdue else ('Hari Ini!' if a.sisa_hari == 0 else 'H-' ~ a.sisa_hari) }}
+            </span>
+        </span>
+        {% endfor %}
+    </div>
+</div>
+{% endif %}
+
+<!-- KPI Summary -->
+<div class="row g-3 mb-3">
+    <div class="col-6 col-md">
+        <div class="card p-3 border-start border-4 border-primary">
+            <div class="text-muted small">Total Tiket</div>
+            <div class="fs-4 fw-bold">{{ stats.total }}</div>
+        </div>
+    </div>
+    <div class="col-6 col-md">
+        <div class="card p-3 border-start border-4 border-secondary">
+            <div class="text-muted small">Open</div>
+            <div class="fs-4 fw-bold">{{ stats.open }}</div>
+        </div>
+    </div>
+    <div class="col-6 col-md">
+        <div class="card p-3 border-start border-4 border-info">
+            <div class="text-muted small">In Progress</div>
+            <div class="fs-4 fw-bold">{{ stats.in_progress }}</div>
+        </div>
+    </div>
+    <div class="col-6 col-md">
+        <div class="card p-3 border-start border-4 border-warning">
+            <div class="text-muted small">Pending / Review</div>
+            <div class="fs-4 fw-bold">{{ stats.pending }}</div>
+        </div>
+    </div>
+    <div class="col-6 col-md">
+        <div class="card p-3 border-start border-4 border-success">
+            <div class="text-muted small">Selesai</div>
+            <div class="fs-4 fw-bold">{{ stats.selesai }}</div>
+        </div>
+    </div>
+</div>
+
+<!-- Filter Bar -->
+<div class="card p-3 mb-3">
+    <form method="GET" action="{{ url_for('tiket_pekerjaan') }}" class="row g-2 align-items-end">
+        <div class="col-6 col-md-3">
+            <label class="form-label small fw-semibold text-muted mb-1">Dari Tanggal</label>
+            <input type="date" name="tgl_dari" value="{{ tgl_dari or '' }}" class="form-control form-control-sm">
+        </div>
+        <div class="col-6 col-md-3">
+            <label class="form-label small fw-semibold text-muted mb-1">Sampai Tanggal</label>
+            <input type="date" name="tgl_sampai" value="{{ tgl_sampai or '' }}" class="form-control form-control-sm">
+        </div>
+        <div class="col-6 col-md-3">
+            <label class="form-label small fw-semibold text-muted mb-1">Status</label>
+            <select name="status" class="form-select form-select-sm">
+                <option value="">Semua Status</option>
+                {% for st in ['Open', 'In Progress', 'Pending', 'Review', 'Selesai'] %}
+                <option value="{{ st }}" {{ 'selected' if filter_status == st else '' }}>{{ st }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-6 col-md-auto d-flex gap-2">
+            <button type="submit" class="btn btn-primary btn-sm px-3"><i class="fa-solid fa-filter me-1"></i> Filter</button>
+            <a href="{{ url_for('tiket_pekerjaan') }}" class="btn btn-light border btn-sm" title="Reset"><i class="fa-solid fa-rotate-left"></i></a>
+        </div>
+    </form>
+</div>
+
+<!-- Data Table -->
+<div class="card p-3">
+    <div class="table-responsive">
+        <table class="table table-hover datatable align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Kode</th>
+                    <th>Judul & Detail</th>
+                    <th>PIC</th>
+                    <th>Prioritas</th>
+                    <th>Status</th>
+                    <th style="width:140px;">Progress</th>
+                    <th>Deadline</th>
+                    {% if current_user.role == 'superadmin' %}
+                    <th>Monitor</th>
+                    {% endif %}
+                    <th class="text-end">Aksi</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for t in records %}
+                {% set prio_cls =
+                    'bg-danger' if t.prioritas == 'Urgent' else
+                    'bg-warning text-dark' if t.prioritas == 'Tinggi' else
+                    'bg-info text-dark' if t.prioritas == 'Sedang' else
+                    'bg-secondary'
+                %}
+                {% set st_cls =
+                    'bg-success' if t.status == 'Selesai' else
+                    'bg-primary' if t.status == 'In Progress' else
+                    'bg-warning text-dark' if t.status in ['Pending', 'Review'] else
+                    'bg-secondary'
+                %}
+                <tr>
+                    <td class="fw-semibold text-nowrap font-monospace small">{{ t.kode_tiket }}</td>
+                    <td>
+                        <div class="fw-bold small">{{ t.judul }}</div>
+                        <div class="text-muted" style="font-size:.75rem;">
+                            {{ t.kategori }}{% if t.lokasi %} · {{ t.lokasi }}{% endif %}
+                        </div>
+                        {% if t.catatan_progress %}
+                        <div class="small text-secondary mt-1" style="font-size:.74rem;">
+                            <i class="fa-solid fa-comment-dots me-1"></i>{{ t.catatan_progress }}
+                        </div>
+                        {% endif %}
+                    </td>
+                    <td class="small">
+                        {% if t.pic_semua %}
+                            <span class="badge rounded-pill bg-info-subtle text-info-emphasis"><i class="fa-solid fa-users me-1"></i>Semua Karyawan</span>
+                        {% else %}
+                            {{ t.assigned_to.nama_lengkap if t.assigned_to else '-' }}
+                        {% endif %}
+                    </td>
+                    <td><span class="badge rounded-pill {{ prio_cls }}">{{ t.prioritas }}</span></td>
+                    <td><span class="badge rounded-pill {{ st_cls }}">{{ t.status }}</span></td>
+                    <td>
+                        <div class="d-flex align-items-center gap-2">
+                            <div class="progress flex-grow-1" style="height: 8px;">
+                                <div class="progress-bar {{ 'bg-success' if t.progress == 100 else 'bg-primary' }}" style="width: {{ t.progress }}%;"></div>
+                            </div>
+                            <span class="small fw-semibold">{{ t.progress }}%</span>
+                        </div>
+                        {% if t.status == 'Selesai' %}
+                        <div class="text-success mt-1" style="font-size:.72rem;">
+                            <i class="fa-solid fa-stopwatch me-1"></i>Selesai dalam {{ t.durasi_teks }}
+                        </div>
+                        {% else %}
+                        <div class="text-muted mt-1" style="font-size:.72rem;">
+                            <i class="fa-regular fa-clock me-1"></i>Berjalan {{ t.durasi_teks }}
+                        </div>
+                        {% endif %}
+                    </td>
+                    <td class="small text-nowrap">{{ t.deadline or '-' }}</td>
+                    {% if current_user.role == 'superadmin' %}
+                    <td>
+                        <span class="badge rounded-pill {{ 'bg-success' if t.tampil_di_monitor else 'bg-secondary' }}">
+                            {{ 'Tampil' if t.tampil_di_monitor else 'Tidak tampil' }}
+                        </span>
+                    </td>
+                    {% endif %}
+                    <td class="text-end text-nowrap">
+                        {% if t.status != 'Selesai' %}
+                        <form method="POST" action="{{ url_for('selesai_tiket_pekerjaan', id=t.id) }}" class="d-inline"
+                              onsubmit="return confirm('Tandai tiket {{ t.kode_tiket }} selesai (100%)?');">
+                            <button type="submit" class="btn btn-outline-success btn-sm" title="Tandai Selesai (100%)">
+                                <i class="fa-solid fa-check"></i> Selesai
+                            </button>
+                        </form>
+                        {% endif %}
+                        <button type="button" class="btn btn-outline-warning btn-sm btn-edit-tiket"
+                                data-url="{{ url_for('edit_tiket_pekerjaan', id=t.id) }}"
+                                data-payload='{{ payload_map[t.id] | tojson }}'
+                                title="Edit / Update Progress">
+                            <i class="fa-solid fa-pen"></i>
+                        </button>
+                        {% if current_user.role == 'superadmin' %}
+                        <a href="{{ url_for('hapus_tiket_pekerjaan', id=t.id) }}" class="btn btn-outline-danger btn-sm"
+                           onclick="return confirm('Hapus tiket {{ t.kode_tiket }}?');" title="Hapus">
+                            <i class="fa-solid fa-trash"></i>
+                        </a>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Modal Create / Edit Tiket -->
+<div class="modal fade" id="modalTiket" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <form method="POST" action="{{ url_for('tiket_pekerjaan') }}" class="modal-content border-0 shadow-lg rounded-4">
+            <div class="modal-header bg-primary text-white">
+                <h5 class="modal-title fw-bold"><i class="fa-solid fa-ticket me-2"></i>Buat Tiket Pekerjaan Baru</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="row g-3">
+                    <div class="col-md-8">
+                        <label class="form-label small fw-semibold">Judul Pekerjaan *</label>
+                        <input type="text" name="judul" class="form-control form-control-sm" required placeholder="Contoh: Perbaikan jaringan lantai 2">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Kategori</label>
+                        <select name="kategori" class="form-select form-select-sm">
+                            <option value="Operasional">Operasional</option>
+                            <option value="IT / Jaringan">IT / Jaringan</option>
+                            <option value="Maintenance">Maintenance</option>
+                            <option value="Administrasi">Administrasi</option>
+                            <option value="Lapangan">Lapangan</option>
+                        </select>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Deskripsi Detail</label>
+                        <textarea name="deskripsi" rows="2" class="form-control form-control-sm" placeholder="Uraikan kebutuhan pekerjaan secara detail..."></textarea>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">PIC / Ditugaskan ke</label>
+                        <select name="assigned_to_id" class="form-select form-select-sm">
+                            <option value="">-- Belum Ditentukan --</option>
+                            <option value="ALL">Semua Karyawan</option>
+                            {% for u in daftar_user %}
+                            <option value="{{ u.id }}">{{ u.nama_lengkap }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Prioritas</label>
+                        <select name="prioritas" class="form-select form-select-sm">
+                            <option value="Rendah">Rendah</option>
+                            <option value="Sedang" selected>Sedang</option>
+                            <option value="Tinggi">Tinggi</option>
+                            <option value="Urgent">Urgent</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Deadline</label>
+                        <input type="date" name="deadline" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Status</label>
+                        <select name="status" class="form-select form-select-sm">
+                            <option value="Open">Open</option>
+                            <option value="In Progress">In Progress</option>
+                            <option value="Pending">Pending</option>
+                            <option value="Review">Review</option>
+                            <option value="Selesai">Selesai</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Progress (%)</label>
+                        <input type="number" name="progress" min="0" max="100" value="0" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Lokasi</label>
+                        <input type="text" name="lokasi" class="form-control form-control-sm" placeholder="Kantor / Site A">
+                    </div>
+                    {% if current_user.role == 'superadmin' %}
+                    <div class="col-12">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" name="tampil_di_monitor" value="1" id="tampilDiMonitor">
+                            <label class="form-check-label small fw-semibold" for="tampilDiMonitor">
+                                Tampilkan tiket ini di Monitor Kantor
+                            </label>
+                        </div>
+                    </div>
+                    {% endif %}
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Catatan Progress / Tindak Lanjut</label>
+                        <textarea name="catatan_progress" rows="2" class="form-control form-control-sm" placeholder="Update terbaru pekerjaan..."></textarea>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer bg-light">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Batal</button>
+                <button type="submit" class="btn btn-primary btn-sm px-4"><i class="fa-solid fa-save me-1"></i> Simpan Tiket</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const modalEl = document.getElementById('modalTiket');
+    const form = modalEl.querySelector('form');
+    const title = modalEl.querySelector('.modal-title');
+    const btnSubmit = modalEl.querySelector('button[type="submit"]');
+    const createUrl = "{{ url_for('tiket_pekerjaan') }}";
+
+    document.querySelector('[data-bs-target="#modalTiket"]')?.addEventListener('click', () => {
+        form.action = createUrl;
+        form.reset();
+        title.innerHTML = '<i class="fa-solid fa-ticket me-2"></i>Buat Tiket Pekerjaan Baru';
+        btnSubmit.innerHTML = '<i class="fa-solid fa-save me-1"></i> Simpan Tiket';
+    });
+
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('.btn-edit-tiket');
+        if (!btn) return;
+        const data = JSON.parse(btn.dataset.payload || '{}');
+        form.action = btn.dataset.url;
+        title.innerHTML = `<i class="fa-solid fa-pen-to-square me-2"></i>Update Tiket (${data.kode_tiket})`;
+        btnSubmit.innerHTML = '<i class="fa-solid fa-save me-1"></i> Simpan Perubahan';
+        Object.keys(data).forEach(k => {
+            const el = form.querySelector(`[name="${k}"]`);
+            if (el && el.type === 'checkbox') el.checked = Boolean(data[k]);
+            else if (el) el.value = data[k] ?? '';
+        });
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    });
+});
+</script>
+{% endblock %}

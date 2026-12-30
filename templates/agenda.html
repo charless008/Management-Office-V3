@@ -1,0 +1,291 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h4 class="fw-bold mb-0"><i class="fa-solid fa-calendar-check text-primary me-1"></i> Agenda Harian</h4>
+    <div class="d-flex gap-2">
+        <a href="{{ url_for('export_excel', modul='agenda', tgl_dari=tgl_dari, tgl_sampai=tgl_sampai) }}" class="btn btn-success btn-sm px-3">
+            <i class="fa-solid fa-file-excel me-1"></i> Export Excel
+        </a>
+        <button type="button" class="btn btn-primary btn-sm px-3" data-bs-toggle="modal" data-bs-target="#modalAgenda">
+            <i class="fa-solid fa-plus me-1"></i> Tambah Agenda
+        </button>
+    </div>
+</div>
+
+<div class="card p-3 mb-3">
+    <form method="GET" action="{{ url_for('agenda') }}" class="row g-2 align-items-end">
+        <div class="col-6 col-md-3">
+            <label class="form-label small fw-semibold text-muted mb-1">Dari Tanggal</label>
+            <input type="date" name="tgl_dari" value="{{ tgl_dari or '' }}" class="form-control form-control-sm">
+        </div>
+        <div class="col-6 col-md-3">
+            <label class="form-label small fw-semibold text-muted mb-1">Sampai Tanggal</label>
+            <input type="date" name="tgl_sampai" value="{{ tgl_sampai or '' }}" class="form-control form-control-sm">
+        </div>
+        <div class="col-12 col-md-auto d-flex gap-2">
+            <button type="submit" class="btn btn-primary btn-sm px-3"><i class="fa-solid fa-filter me-1"></i> Filter</button>
+            <a href="{{ url_for('agenda') }}" class="btn btn-light border btn-sm" title="Reset"><i class="fa-solid fa-rotate-left"></i></a>
+        </div>
+    </form>
+</div>
+
+<div class="card p-3">
+    <div class="table-responsive">
+        <table class="table table-hover datatable align-middle mb-0">
+            <thead>
+                <tr>
+                    <th style="width:115px;">Tanggal</th>
+                    {% if current_user.role == 'superadmin' %}<th style="width:160px;">Karyawan</th>{% endif %}
+                    <th>Kegiatan</th>
+                    <th>Deskripsi</th>
+                    <th style="width:120px;">Lokasi</th>
+                    <th style="width:110px;">Status</th>
+                    <th class="text-end" style="width:80px;">Aksi</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for g in grouped_agendas %}
+                <tr>
+                    <td class="text-nowrap fw-semibold align-top">{{ g.tanggal }}</td>
+                    {% if current_user.role == 'superadmin' %}
+                    <td class="small fw-medium align-top">{{ g.nama_lengkap }}</td>
+                    {% endif %}
+                    <td class="small align-top">
+                        {% for i in g.kegiatan_list %}
+                        <div class="fw-semibold {{ 'mb-2 pb-2 border-bottom' if not loop.last else '' }}">{{ i.kegiatan }}</div>
+                        {% endfor %}
+                    </td>
+                    <td class="small text-muted align-top">
+                        {% for i in g.kegiatan_list %}
+                        <div class="{{ 'mb-2 pb-2 border-bottom' if not loop.last else '' }}">{{ i.deskripsi or '-' }}</div>
+                        {% endfor %}
+                    </td>
+                    <td class="text-nowrap align-top">
+                        {% for i in g.kegiatan_list %}
+                        {% set lok = i.lokasi or 'Di Kantor' %}
+                        <div class="{{ 'mb-2 pb-2 border-bottom' if not loop.last else '' }}">
+                            {% if lok == 'Di Luar' %}
+                                <span class="badge rounded-pill bg-info text-dark" style="font-size:.7rem;"><i class="fa-solid fa-location-dot me-1"></i>Di Luar</span>
+                            {% else %}
+                                <span class="badge rounded-pill bg-secondary" style="font-size:.7rem;"><i class="fa-solid fa-building me-1"></i>Di Kantor</span>
+                            {% endif %}
+                        </div>
+                        {% endfor %}
+                    </td>
+                    <td class="text-nowrap align-top">
+                        {% for i in g.kegiatan_list %}
+                        <div class="{{ 'mb-2 pb-2 border-bottom' if not loop.last else '' }}">
+                            {% if i.status == 'Selesai' %}
+                                <span class="badge rounded-pill bg-success" style="font-size:.7rem;">{{ i.status }}</span>
+                            {% elif i.status == 'Pending' %}
+                                <span class="badge rounded-pill bg-warning text-dark" style="font-size:.7rem;">{{ i.status }}</span>
+                            {% else %}
+                                <span class="badge rounded-pill bg-primary-subtle text-primary" style="font-size:.7rem;">{{ i.status }}</span>
+                            {% endif %}
+                        </div>
+                        {% endfor %}
+                    </td>
+                    <td class="text-end text-nowrap align-top">
+                        {% for i in g.kegiatan_list %}
+                        <div class="{{ 'mb-2 pb-2 border-bottom' if not loop.last else '' }}">
+                            <button type="button" class="btn btn-outline-warning btn-sm py-0 px-2 btn-edit-agenda"
+                                    data-id="{{ i.id }}"
+                                    data-tanggal="{{ i.tanggal }}"
+                                    data-kegiatan="{{ i.kegiatan }}"
+                                    data-deskripsi="{{ i.deskripsi or '' }}"
+                                    data-lokasi="{{ i.lokasi or 'Di Kantor' }}"
+                                    data-status="{{ i.status or 'Proses' }}"
+                                    title="Edit Agenda">
+                                <i class="fa-solid fa-pen" style="font-size:.72rem;"></i>
+                            </button>
+                        </div>
+                        {% endfor %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="modal fade" id="modalAgenda" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-xl modal-dialog-centered">
+    <form method="POST" id="formAgenda" class="modal-content border-0 rounded-4">
+      <div class="modal-header border-0 pb-1">
+        <h5 class="modal-title fw-bold">Tambah Agenda Harian</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3" style="max-width: 240px;">
+            <label class="small text-muted fw-semibold">Tanggal</label>
+            <input type="date" name="tanggal" class="form-control" value="{{ today }}" required>
+        </div>
+
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <label class="small text-muted fw-semibold mb-0">Daftar Kegiatan (Bisa lebih dari 1)</label>
+            <button type="button" class="btn btn-outline-primary btn-sm" id="btnTambahBarisAgenda">
+                <i class="fa-solid fa-plus me-1"></i> Tambah Kegiatan
+            </button>
+        </div>
+
+        <div class="table-responsive border rounded-3 mb-2">
+            <table class="table table-sm align-middle mb-0" id="tabelInputAgenda">
+                <thead class="table-light">
+                    <tr>
+                        <th>Kegiatan</th>
+                        <th>Deskripsi</th>
+                        <th style="width: 150px;">Lokasi</th>
+                        <th style="width: 135px;">Status</th>
+                        <th style="width: 48px;"></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><input type="text" name="kegiatan[]" class="form-control form-control-sm" placeholder="Contoh: Cek panel LVMDP" required></td>
+                        <td><input type="text" name="deskripsi[]" class="form-control form-control-sm" placeholder="Detail / catatan"></td>
+                        <td>
+                            <select name="lokasi[]" class="form-select form-select-sm">
+                                <option value="Di Kantor" selected>Di Kantor</option>
+                                <option value="Di Luar">Di Luar</option>
+                            </select>
+                        </td>
+                        <td>
+                            <select name="status[]" class="form-select form-select-sm">
+                                <option value="Proses" selected>Proses</option>
+                                <option value="Selesai">Selesai</option>
+                                <option value="Pending">Pending</option>
+                            </select>
+                        </td>
+                        <td class="text-center">
+                            <button type="button" class="btn btn-sm btn-outline-danger btn-hapus-agenda" title="Hapus baris"><i class="fa-solid fa-xmark"></i></button>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+        <input type="hidden" name="items_json" id="agendaItemsJson">
+      </div>
+      <div class="modal-footer border-0 pt-0">
+        <button type="submit" class="btn btn-primary w-100 py-2">Simpan Semua Agenda</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const tbody = document.querySelector('#tabelInputAgenda tbody');
+    const btnAdd = document.getElementById('btnTambahBarisAgenda');
+    const form = document.getElementById('formAgenda');
+    const hiddenJson = document.getElementById('agendaItemsJson');
+
+    btnAdd.addEventListener('click', function() {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td><input type="text" name="kegiatan[]" class="form-control form-control-sm" placeholder="Contoh: Cek panel LVMDP" required></td>
+            <td><input type="text" name="deskripsi[]" class="form-control form-control-sm" placeholder="Detail / catatan"></td>
+            <td>
+                <select name="lokasi[]" class="form-select form-select-sm">
+                    <option value="Di Kantor" selected>Di Kantor</option>
+                    <option value="Di Luar">Di Luar</option>
+                </select>
+            </td>
+            <td>
+                <select name="status[]" class="form-select form-select-sm">
+                    <option value="Proses" selected>Proses</option>
+                    <option value="Selesai">Selesai</option>
+                    <option value="Pending">Pending</option>
+                </select>
+            </td>
+            <td class="text-center">
+                <button type="button" class="btn btn-sm btn-outline-danger btn-hapus-agenda" title="Hapus baris"><i class="fa-solid fa-xmark"></i></button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+
+    tbody.addEventListener('click', function(e) {
+        const btn = e.target.closest('.btn-hapus-agenda');
+        if (!btn) return;
+        if (tbody.querySelectorAll('tr').length <= 1) return;
+        btn.closest('tr').remove();
+    });
+
+    form.addEventListener('submit', function() {
+        const rows = [];
+        tbody.querySelectorAll('tr').forEach(tr => {
+            const kegiatan = tr.querySelector('input[name="kegiatan[]"]')?.value.trim() || '';
+            const deskripsi = tr.querySelector('input[name="deskripsi[]"]')?.value.trim() || '';
+            const lokasi = tr.querySelector('select[name="lokasi[]"]')?.value || 'Di Kantor';
+            const status = tr.querySelector('select[name="status[]"]')?.value || 'Proses';
+            if (kegiatan) rows.push({ kegiatan, deskripsi, lokasi, status });
+        });
+        hiddenJson.value = JSON.stringify(rows);
+    });
+
+});
+</script>
+<div class="modal fade" id="modalEditAgenda" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="POST" id="formEditAgenda" class="modal-content border-0 rounded-4">
+      <div class="modal-header border-0 pb-1">
+        <h5 class="modal-title fw-bold">Edit Agenda Harian</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+            <label class="small text-muted fw-semibold">Tanggal</label>
+            <input type="date" name="tanggal" id="editAgendaTanggal" class="form-control form-control-sm" required>
+        </div>
+        <div class="mb-3">
+            <label class="small text-muted fw-semibold">Kegiatan *</label>
+            <input type="text" name="kegiatan" id="editAgendaKegiatan" class="form-control form-control-sm" required>
+        </div>
+        <div class="mb-3">
+            <label class="small text-muted fw-semibold">Deskripsi</label>
+            <textarea name="deskripsi" id="editAgendaDeskripsi" class="form-control form-control-sm" rows="2"></textarea>
+        </div>
+        <div class="row g-2">
+            <div class="col-6">
+                <label class="small text-muted fw-semibold">Lokasi</label>
+                <select name="lokasi" id="editAgendaLokasi" class="form-select form-select-sm">
+                    <option value="Di Kantor">Di Kantor</option>
+                    <option value="Di Luar">Di Luar</option>
+                </select>
+            </div>
+            <div class="col-6">
+                <label class="small text-muted fw-semibold">Status</label>
+                <select name="status" id="editAgendaStatus" class="form-select form-select-sm">
+                    <option value="Proses">Proses</option>
+                    <option value="Pending">Pending</option>
+                    <option value="Selesai">Selesai</option>
+                </select>
+            </div>
+        </div>
+      </div>
+      <div class="modal-footer border-0 pt-0">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Batal</button>
+        <button type="submit" class="btn btn-primary btn-sm px-4">Simpan Perubahan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const editModalEl = document.getElementById('modalEditAgenda');
+    const editForm = document.getElementById('formEditAgenda');
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('.btn-edit-agenda');
+        if (!btn) return;
+        editForm.action = `/agenda/edit/${btn.dataset.id}`;
+        document.getElementById('editAgendaTanggal').value = btn.dataset.tanggal || '';
+        document.getElementById('editAgendaKegiatan').value = btn.dataset.kegiatan || '';
+        document.getElementById('editAgendaDeskripsi').value = btn.dataset.deskripsi || '';
+        document.getElementById('editAgendaLokasi').value = btn.dataset.lokasi || 'Di Kantor';
+        document.getElementById('editAgendaStatus').value = btn.dataset.status || 'Proses';
+        bootstrap.Modal.getOrCreateInstance(editModalEl).show();
+    });
+});
+</script>
+{% endblock %}

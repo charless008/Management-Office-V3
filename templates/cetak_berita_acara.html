@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cetak {{ data.nomor_ba }} - {{ data.judul }}</title>
+    <style>
+        @page {
+            size: A4 portrait;
+            margin: 15mm;
+        }
+        * { box-sizing: border-box; }
+        body {
+            font-family: "Times New Roman", Times, serif;
+            color: #111;
+            background: #e5e7eb;
+            margin: 0;
+            padding: 20px;
+            font-size: 11.5pt;
+            line-height: 1.45;
+        }
+        .toolbar {
+            max-width: 210mm;
+            margin: 0 auto 14px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #0f172a;
+            color: #fff;
+            padding: 10px 16px;
+            border-radius: 10px;
+            font-family: Arial, sans-serif;
+            font-size: 13px;
+        }
+        .toolbar a, .toolbar button {
+            border: none;
+            border-radius: 6px;
+            padding: 7px 14px;
+            cursor: pointer;
+            font-weight: 600;
+            text-decoration: none;
+            font-size: 13px;
+        }
+        .btn-back { background: #334155; color: #fff; }
+        .btn-print { background: #2563eb; color: #fff; }
+        .sheet {
+            width: 210mm;
+            min-height: 297mm;
+            background: #fff;
+            margin: 0 auto;
+            padding: 16mm 18mm;
+            box-shadow: 0 8px 28px rgba(0,0,0,.15);
+        }
+        .kop {
+            border-bottom: 3px double #111;
+            padding-bottom: 10px;
+            margin-bottom: 16px;
+            text-align: center;
+        }
+        .kop .org { font-size: 15pt; font-weight: bold; letter-spacing: .5px; text-transform: uppercase; }
+        .kop .sub { font-size: 9.5pt; color: #333; margin-top: 2px; }
+        .title-block {
+            text-align: center;
+            margin: 12px 0 18px;
+        }
+        .title-block h1 {
+            font-size: 13.5pt;
+            margin: 0;
+            text-decoration: underline;
+            text-transform: uppercase;
+        }
+        .title-block .nomor {
+            font-size: 10.5pt;
+            margin-top: 4px;
+        }
+        table.meta {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 12px;
+        }
+        table.meta td {
+            padding: 2px 4px;
+            vertical-align: top;
+        }
+        table.meta td.lbl { width: 155px; font-weight: bold; }
+        table.meta td.sep { width: 12px; }
+        .section-title {
+            font-weight: bold;
+            margin: 14px 0 6px;
+            text-transform: uppercase;
+            font-size: 10.5pt;
+            border-bottom: 1px solid #999;
+            padding-bottom: 2px;
+        }
+        .party-grid {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 10px;
+        }
+        .party-grid td {
+            width: 50%;
+            vertical-align: top;
+            border: 1px solid #333;
+            padding: 8px 10px;
+            font-size: 10.5pt;
+        }
+        .box-text {
+            border: 1px solid #ccc;
+            padding: 8px 10px;
+            white-space: pre-line;
+            min-height: 44px;
+            margin-bottom: 8px;
+        }
+        table.items {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 6px;
+            font-size: 10pt;
+        }
+        table.items th, table.items td {
+            border: 1px solid #333;
+            padding: 5px 7px;
+            vertical-align: top;
+        }
+        table.items th {
+            background: #f1f5f9;
+            text-align: center;
+        }
+        .signatures {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 28px;
+            page-break-inside: avoid;
+        }
+        .signatures td {
+            width: 33.33%;
+            text-align: center;
+            vertical-align: top;
+            padding: 4px 8px;
+        }
+        .sig-space { height: 68px; }
+        .sig-name { font-weight: bold; text-decoration: underline; }
+        .sig-role { font-size: 9.5pt; color: #333; }
+        @media print {
+            body { background: #fff; padding: 0; }
+            .toolbar { display: none !important; }
+            .sheet {
+                width: auto;
+                min-height: auto;
+                margin: 0;
+                padding: 0;
+                box-shadow: none;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="toolbar">
+        <span>Preview Cetak A4 · <strong>{{ data.nomor_ba }}</strong></span>
+        <div style="display:flex; gap:8px;">
+            <a href="{{ url_for('berita_acara') }}" class="btn-back">&larr; Kembali</a>
+            <button type="button" class="btn-print" onclick="window.print()">Cetak A4 / Save PDF</button>
+        </div>
+    </div>
+
+    <div class="sheet">
+        <div class="kop" style="display:flex; align-items:center; justify-content:center; gap:16px;">
+            <img src="{{ url_for('static', filename='img/siap_logo.png') }}" alt="Logo PT. SIAP"
+                 style="height:56px; width:auto; object-fit:contain;">
+            <div style="text-align:center;">
+                <div class="org">PT. SIAP Management — Operational &amp; Field Report</div>
+                <div class="sub">Dokumen Resmi Berita Acara Lapangan · Dicetak dari Sistem Manajemen Kantor</div>
+            </div>
+        </div>
+
+        <div class="title-block">
+            <h1>Berita Acara {{ data.jenis_ba }}</h1>
+            <div class="nomor">Nomor: <strong>{{ data.nomor_ba }}</strong></div>
+        </div>
+
+        <table class="meta">
+            <tr><td class="lbl">Judul Kegiatan</td><td class="sep">:</td><td><strong>{{ data.judul }}</strong></td></tr>
+            <tr><td class="lbl">Hari / Tanggal</td><td class="sep">:</td><td>{{ data.tanggal }}</td></tr>
+            <tr><td class="lbl">Waktu Pelaksanaan</td><td class="sep">:</td><td>{{ data.waktu_mulai or '-' }} s/d {{ data.waktu_selesai or '-' }} WIB</td></tr>
+            <tr><td class="lbl">Lokasi Lapangan</td><td class="sep">:</td><td>{{ data.lokasi_lapangan }}, {{ data.kota }}</td></tr>
+            <tr><td class="lbl">Status Dokumen</td><td class="sep">:</td><td>{{ data.status }}</td></tr>
+        </table>
+
+        <div class="section-title">I. Para Pihak yang Terlibat</div>
+        <table class="party-grid">
+            <tr>
+                <td>
+                    <strong>PIHAK PERTAMA (Pelaksana)</strong><br>
+                    Nama : {{ data.pihak_pertama_nama }}<br>
+                    Jabatan : {{ data.pihak_pertama_jabatan or '-' }}<br>
+                    Instansi : {{ data.pihak_pertama_instansi or '-' }}
+                </td>
+                <td>
+                    <strong>PIHAK KEDUA (Penerima / PIC)</strong><br>
+                    Nama : {{ data.pihak_kedua_nama }}<br>
+                    Jabatan : {{ data.pihak_kedua_jabatan or '-' }}<br>
+                    Instansi : {{ data.pihak_kedua_instansi or '-' }}
+                </td>
+            </tr>
+        </table>
+
+        <div class="section-title">II. Uraian Pekerjaan / Kronologi Lapangan</div>
+        <div class="box-text">{{ data.uraian_pekerjaan }}</div>
+
+        {% if data.hasil_temuan %}
+        <div class="section-title">III. Hasil / Temuan Lapangan</div>
+        <div class="box-text">{{ data.hasil_temuan }}</div>
+        {% endif %}
+
+        {% if data.kesimpulan %}
+        <div class="section-title">IV. Kesimpulan & Rekomendasi</div>
+        <div class="box-text">{{ data.kesimpulan }}</div>
+        {% endif %}
+
+        <div class="section-title">V. Daftar Barang / Material / Checklist</div>
+        <table class="items">
+            <thead>
+                <tr>
+                    <th style="width:34px;">No</th>
+                    <th>Nama Barang / Item</th>
+                    <th>Spesifikasi / SN</th>
+                    <th style="width:65px;">Jumlah</th>
+                    <th style="width:90px;">Kondisi</th>
+                    <th>Keterangan</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in data.items %}
+                <tr>
+                    <td style="text-align:center;">{{ loop.index }}</td>
+                    <td>{{ item.nama_item }}</td>
+                    <td>{{ item.spesifikasi or '-' }}</td>
+                    <td style="text-align:center;">{{ item.jumlah }} {{ item.satuan }}</td>
+                    <td style="text-align:center;">{{ item.kondisi }}</td>
+                    <td>{{ item.keterangan or '-' }}</td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="6" style="text-align:center; color:#666;">Tidak ada daftar item terlampir.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+
+        {% if data.catatan_tambahan %}
+        <div class="section-title">VI. Catatan Tambahan</div>
+        <div class="box-text">{{ data.catatan_tambahan }}</div>
+        {% endif %}
+
+        <p style="margin-top:16px; font-size:10.5pt;">
+            Demikian Berita Acara ini dibuat dengan sebenar-benarnya untuk dapat dipergunakan sebagaimana mestinya.
+        </p>
+        <p style="text-align:right; font-size:10.5pt; margin-bottom:0;">
+            {{ data.kota }}, {{ data.tanggal }}
+        </p>
+
+        <table class="signatures">
+            <tr>
+                <td>
+                    <div>PIHAK PERTAMA</div>
+                    <div class="sig-space"></div>
+                    <div class="sig-name">{{ data.pihak_pertama_nama }}</div>
+                    <div class="sig-role">{{ data.pihak_pertama_jabatan or 'Pelaksana' }}</div>
+                </td>
+                <td>
+                    <div>PIHAK KEDUA</div>
+                    <div class="sig-space"></div>
+                    <div class="sig-name">{{ data.pihak_kedua_nama }}</div>
+                    <div class="sig-role">{{ data.pihak_kedua_jabatan or 'Penerima / PIC' }}</div>
+                </td>
+                <td>
+                    <div>Mengetahui,</div>
+                    <div class="sig-space"></div>
+                    <div class="sig-name">( ............................ )</div>
+                    <div class="sig-role">Pimpinan / Atasan</div>
+                </td>
+            </tr>
+        </table>
+
+        {% if data.diubah_pada %}
+        <div style="margin-top:18px; font-size:8.5pt; color:#555; border-top:1px dashed #ccc; padding-top:6px;">
+            Terakhir diperbarui: {{ data.diubah_pada.strftime('%d/%m/%Y %H:%M') }} WIB{% if data.diubah_oleh %} oleh {{ data.diubah_oleh }}{% endif %}.
+        </div>
+        {% endif %}
+    </div>
+</body>
+</html>

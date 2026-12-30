@@ -1,0 +1,402 @@
+{% extends 'base.html' %}
+{% block content %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h4 class="fw-bold mb-0"><i class="fa-solid fa-fingerprint text-primary me-1"></i> Absensi &amp; Izin Karyawan</h4>
+    <div class="d-flex gap-2">
+        <button type="button" class="btn btn-warning text-dark btn-sm px-3" data-bs-toggle="modal" data-bs-target="#modalIzin">
+            <i class="fa-solid fa-file-medical me-1"></i> Ajukan Izin Sakit / Cuti
+        </button>
+        <a href="{{ url_for('export_excel', modul='absensi', bulan=bulan, user_id=filter_user_id, status=filter_status, target_hari=target_hari) }}" class="btn btn-success btn-sm px-3">
+            <i class="fa-solid fa-file-excel me-1"></i> Export Excel
+        </a>
+    </div>
+</div>
+
+{% set is_izin_today = absen_hari_ini and ('Izin' in (absen_hari_ini.status or '')) %}
+<div class="card p-4 mb-4">
+    <div class="row g-3 align-items-center">
+        <div class="col-lg-7">
+            <div class="text-muted small mb-1">Tanggal Hari Ini</div>
+            <h5 class="fw-bold mb-2">{{ today }}</h5>
+            {% if is_izin_today %}
+                <div class="alert alert-info py-2 px-3 small mb-3">
+                    Hari ini tercatat <strong>{{ absen_hari_ini.status }}</strong>: {{ absen_hari_ini.keterangan_izin or '-' }}.
+                </div>
+            {% endif %}
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                <button type="button" class="btn btn-outline-primary btn-sm" id="btnAmbilGps">
+                    <i class="fa-solid fa-location-crosshairs me-1"></i> Deteksi GPS (Opsional)
+                </button>
+                <span class="badge rounded-pill bg-secondary" id="gpsStatusBadge">GPS Opsional</span>
+                <span class="small text-muted" id="gpsDetailText">Absen tetap bisa dilakukan tanpa GPS · Radius {{ (office_radius_m or 250)|int }} m</span>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                <form method="POST" id="formAbsenMasuk">
+                    <input type="hidden" name="tipe" value="masuk">
+                    <input type="hidden" name="lat" class="gps-lat">
+                    <input type="hidden" name="lng" class="gps-lng">
+                    <input type="hidden" name="akurasi" class="gps-acc">
+                    <input type="hidden" name="alamat" class="gps-addr">
+                    <button type="submit" class="btn btn-success btn-lg px-4" id="btnMasuk" {% if absen_hari_ini %}disabled{% endif %}>
+                        <i class="fa-solid fa-right-to-bracket me-1"></i> Absen Masuk
+                    </button>
+                </form>
+                <form method="POST" id="formAbsenPulang">
+                    <input type="hidden" name="tipe" value="pulang">
+                    <input type="hidden" name="lat" class="gps-lat">
+                    <input type="hidden" name="lng" class="gps-lng">
+                    <input type="hidden" name="akurasi" class="gps-acc">
+                    <input type="hidden" name="alamat" class="gps-addr">
+                    <button type="submit" class="btn btn-danger btn-lg px-4" id="btnPulang" {% if not absen_hari_ini or is_izin_today or absen_hari_ini.jam_pulang %}disabled{% endif %}>
+                        <i class="fa-solid fa-right-from-bracket me-1"></i> Absen Pulang
+                    </button>
+                </form>
+            </div>
+        </div>
+        <div class="col-lg-5">
+            <div id="mapAbsen" class="rounded-3 border" style="height: 220px; width: 100%;"></div>
+        </div>
+    </div>
+</div>
+
+<div class="card p-3 mb-4">
+    <form method="GET" class="row g-2 align-items-end">
+        <div class="col-md-2">
+            <label class="small text-muted fw-semibold">Filter Bulan</label>
+            <input type="month" name="bulan" class="form-control form-control-sm" value="{{ bulan }}">
+        </div>
+        {% if current_user.role == 'superadmin' %}
+        <div class="col-md-3">
+            <label class="small text-muted fw-semibold">Karyawan</label>
+            <select name="user_id" class="form-select form-select-sm">
+                <option value="">Semua Karyawan</option>
+                {% for u in daftar_user %}
+                <option value="{{ u.id }}" {% if filter_user_id == (u.id|string) %}selected{% endif %}>{{ u.nama_lengkap }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endif %}
+        <div class="col-md-2">
+            <label class="small text-muted fw-semibold">Status</label>
+            <select name="status" class="form-select form-select-sm">
+                <option value="">Semua Status</option>
+                <option value="Hadir" {% if filter_status == 'Hadir' %}selected{% endif %}>Hadir</option>
+                <option value="Sakit" {% if filter_status == 'Sakit' %}selected{% endif %}>Izin Sakit</option>
+                <option value="Cuti" {% if filter_status == 'Cuti' %}selected{% endif %}>Izin Cuti</option>
+                <option value="Tanpa GPS" {% if filter_status == 'Tanpa GPS' %}selected{% endif %}>Tanpa GPS</option>
+                <option value="Luar Radius" {% if filter_status == 'Luar Radius' %}selected{% endif %}>Luar Radius</option>
+            </select>
+        </div>
+        <div class="col-md-2">
+            <label class="small text-muted fw-semibold">Target Hari</label>
+            <input type="number" name="target_hari" class="form-control form-control-sm" min="1" placeholder="Misal: 22" value="{{ target_hari }}">
+        </div>
+        <div class="col-md-3 d-flex gap-2">
+            <button type="submit" class="btn btn-primary btn-sm w-100"><i class="fa-solid fa-filter me-1"></i> Terapkan</button>
+            <a href="{{ url_for('absensi') }}" class="btn btn-outline-secondary btn-sm">Reset</a>
+        </div>
+    </form>
+</div>
+
+{% if current_user.role == 'superadmin' %}
+<div class="card p-4 mb-4">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h6 class="fw-bold mb-0"><i class="fa-solid fa-chart-simple text-primary me-1"></i> Laporan Absensi, Sakit, Cuti &amp; GPS</h6>
+        <span class="badge bg-light text-dark border">{{ report_karyawan|length }} Karyawan</span>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Karyawan</th>
+                    <th class="text-center">Hadir</th>
+                    <th class="text-center">Izin Sakit</th>
+                    <th class="text-center">Izin Cuti</th>
+                    <th class="text-center">Tanpa GPS</th>
+                    <th class="text-center">Luar Radius</th>
+                    <th style="min-width: 180px;">% Kehadiran</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in report_karyawan %}
+                <tr>
+                    <td class="fw-bold">{{ r.nama_lengkap }} <span class="text-muted small fw-normal">({{ r.username }})</span></td>
+                    <td class="text-center text-success fw-semibold">{{ r.hari_hadir }}</td>
+                    <td class="text-center"><span class="badge rounded-pill bg-warning text-dark">{{ r.izin_sakit }}</span></td>
+                    <td class="text-center"><span class="badge rounded-pill bg-info text-dark">{{ r.izin_cuti }}</span></td>
+                    <td class="text-center"><span class="badge rounded-pill bg-secondary">{{ r.tanpa_gps }}</span></td>
+                    <td class="text-center"><span class="badge rounded-pill bg-{{ 'danger' if r.luar_radius > 0 else 'success' }}">{{ r.luar_radius }}</span></td>
+                    <td>
+                        <div class="d-flex align-items-center gap-2">
+                            <div class="progress flex-grow-1 rounded-pill" style="height: 10px;">
+                                <div class="progress-bar rounded-pill bg-{{ 'success' if r.persentase >= 80 else ('warning' if r.persentase >= 50 else 'danger') }}"
+                                     style="width: {{ r.persentase }}%;"></div>
+                            </div>
+                            <span class="fw-bold small">{{ r.persentase }}%</span>
+                        </div>
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="7" class="text-center text-muted py-3">Belum ada data absensi</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card p-3 mb-4">
+    <h6 class="fw-bold mb-2 px-1"><i class="fa-solid fa-map-location-dot text-primary me-1"></i> Peta Titik GPS Absensi</h6>
+    <div id="mapAdminReport" class="rounded-3 border" style="height: 320px; width: 100%;"></div>
+</div>
+{% endif %}
+
+<div class="card p-3">
+    <h6 class="fw-bold mb-3 px-1"><i class="fa-solid fa-list text-primary me-1"></i> Riwayat Absensi &amp; Izin</h6>
+    {% for user_group in riwayat_per_user %}
+    <details class="card p-3 mb-2 attendance-history-group" {% if loop.first %}open{% endif %}>
+        <summary class="d-flex flex-wrap justify-content-between align-items-center gap-2 fw-semibold" style="cursor: pointer;">
+            <span><i class="fa-solid fa-folder text-warning me-2"></i>{{ user_group.nama_lengkap }} <span class="text-muted small fw-normal">({{ user_group.username }})</span></span>
+            <span class="d-flex align-items-center gap-2">
+                <span class="badge bg-light text-dark border">{{ user_group.records|length }} catatan</span>
+                {% if current_user.role == 'superadmin' %}
+                <a href="{{ url_for('export_excel', modul='absensi', bulan=bulan, user_id=user_group.user_id, status=filter_status, target_hari=target_hari) }}"
+                   class="btn btn-success btn-sm" onclick="event.stopPropagation();">
+                    <i class="fa-solid fa-file-excel me-1"></i> Export user
+                </a>
+                {% endif %}
+            </span>
+        </summary>
+        <div class="table-responsive mt-3">
+            <table class="table table-hover datatable align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Tanggal</th>
+                        <th>Jam Masuk</th>
+                        <th>Jam Pulang</th>
+                        <th>Total Jam Kerja</th>
+                        <th>Lokasi Masuk</th>
+                        <th>Lokasi Pulang</th>
+                        <th>Status &amp; Keterangan</th>
+                        <th>% Kehadiran</th>
+                    </tr>
+                </thead>
+                <tbody>
+                {% for i in user_group.records %}
+                {% set pct = persen_map.get(i.user_id, 0) %}
+                {% set st = i.status or 'Hadir' %}
+                <tr>
+                    <td class="text-nowrap">{{ i.tanggal }}</td>
+                    <td class="text-success fw-bold">{{ i.jam_masuk or '-' }}</td>
+                    <td class="text-danger fw-bold">{{ i.jam_pulang or '-' }}</td>
+                    <td class="text-nowrap fw-semibold">{{ durasi_kerja_map.get(i.id, '-') }}</td>
+                    <td class="small">
+                        {% if i.lat_masuk is not none and i.lng_masuk is not none %}
+                            <div>{{ i.jarak_masuk_m if i.jarak_masuk_m is not none else '-' }} m · <a href="https://maps.google.com/?q={{ i.lat_masuk }},{{ i.lng_masuk }}" target="_blank">Maps</a></div>
+                            <div class="text-muted text-truncate" style="max-width:180px;">{{ i.alamat_masuk or (i.lat_masuk ~ ', ' ~ i.lng_masuk) }}</div>
+                        {% else %}-{% endif %}
+                    </td>
+                    <td class="small">
+                        {% if i.lat_pulang is not none and i.lng_pulang is not none %}
+                            <div>{{ i.jarak_pulang_m if i.jarak_pulang_m is not none else '-' }} m · <a href="https://maps.google.com/?q={{ i.lat_pulang }},{{ i.lng_pulang }}" target="_blank">Maps</a></div>
+                            <div class="text-muted text-truncate" style="max-width:180px;">{{ i.alamat_pulang or (i.lat_pulang ~ ', ' ~ i.lng_pulang) }}</div>
+                        {% else %}-{% endif %}
+                    </td>
+                    <td>
+                        {% if 'Sakit' in st %}
+                            <span class="badge rounded-pill bg-warning text-dark px-3">{{ st }}</span>
+                        {% elif 'Cuti' in st %}
+                            <span class="badge rounded-pill bg-info text-dark px-3">{{ st }}</span>
+                        {% elif 'Luar Radius' in st %}
+                            <span class="badge rounded-pill bg-danger px-3">{{ st }}</span>
+                        {% elif 'Tanpa GPS' in st %}
+                            <span class="badge rounded-pill bg-secondary px-3">{{ st }}</span>
+                        {% else %}
+                            <span class="badge rounded-pill bg-primary-subtle text-primary px-3">{{ st }}</span>
+                        {% endif %}
+                        {% if i.keterangan_izin %}
+                            <div class="small text-muted mt-1">{{ i.keterangan_izin }}</div>
+                        {% endif %}
+                        {% if i.bukti_izin %}
+                            {% set bukti_lower = (i.bukti_izin | lower) %}
+                            <div class="mt-1 d-flex align-items-center gap-2">
+                                {% if bukti_lower.endswith('.pdf') %}
+                                    <a href="{{ url_for('lihat_bukti_izin', id=i.id) }}" target="_blank" class="btn btn-sm btn-outline-secondary">
+                                        <i class="fa-solid fa-file-pdf me-1"></i> Buka PDF
+                                    </a>
+                                {% else %}
+                                    <a href="{{ url_for('lihat_bukti_izin', id=i.id) }}" target="_blank" title="Buka di tab baru">
+                                        <img src="{{ url_for('lihat_bukti_izin', id=i.id) }}"
+                                             class="img-thumb"
+                                             alt="Bukti Izin {{ i.tanggal }}"
+                                             onerror="this.style.display='none'; this.nextElementSibling.classList.remove('d-none');">
+                                        <span class="badge bg-danger d-none">File rusak</span>
+                                    </a>
+                                {% endif %}
+                                <a href="{{ url_for('lihat_bukti_izin', id=i.id) }}" download class="small text-decoration-none">Unduh</a>
+                            </div>
+                        {% endif %}
+                    </td>
+                    <td>
+                        <span class="badge rounded-pill bg-{{ 'success' if pct >= 80 else ('warning text-dark' if pct >= 50 else 'danger') }}">
+                            {{ pct }}%
+                        </span>
+                    </td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </details>
+    {% else %}
+    <div class="text-center text-muted py-4">Belum ada data absensi</div>
+    {% endfor %}
+</div>
+
+<script>
+    document.querySelectorAll('.attendance-history-group').forEach(group => {
+        group.addEventListener('toggle', () => {
+            if (!group.open || !window.jQuery) return;
+            $(group).find('.datatable').each(function() {
+                if ($.fn.DataTable.isDataTable(this)) {
+                    $(this).DataTable().columns.adjust().draw(false);
+                }
+            });
+        });
+    });
+</script>
+
+<!-- Modal Ajukan Izin Sakit / Cuti -->
+<div class="modal fade" id="modalIzin" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="POST" enctype="multipart/form-data" class="modal-content border-0 rounded-4">
+      <div class="modal-header border-0 pb-1">
+        <h5 class="modal-title fw-bold">Ajukan Izin Sakit / Cuti</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <label class="small text-muted fw-semibold">Jenis Izin</label>
+        <select name="tipe" class="form-select mb-3" required>
+            <option value="izin_sakit">Izin Sakit</option>
+            <option value="izin_cuti">Izin Cuti</option>
+        </select>
+
+        <label class="small text-muted fw-semibold">Tanggal</label>
+        <input type="date" name="tanggal_izin" class="form-control mb-3" value="{{ today }}" required>
+
+        <label class="small text-muted fw-semibold">Keterangan / Alasan</label>
+        <textarea name="keterangan_izin" class="form-control mb-3" rows="3" placeholder="Contoh: Demam / cuti tahunan keluarga" required></textarea>
+
+        <label class="small text-muted fw-semibold">Bukti Surat / Foto (Opsional)</label>
+        <input type="file" name="bukti_izin" class="form-control" accept="image/*,.pdf">
+      </div>
+      <div class="modal-footer border-0 pt-0">
+        <button type="submit" class="btn btn-primary w-100 py-2">Simpan Pengajuan Izin</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script id="gpsPointsData" type="application/json">{{ (gps_points or []) | tojson }}</script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    if (typeof L === 'undefined') return;
+
+    const officeLat = Number('{{ office_lat if office_lat is defined else -6.9175 }}');
+    const officeLng = Number('{{ office_lng if office_lng is defined else 107.6191 }}');
+    const officeRadius = Number('{{ office_radius_m if office_radius_m is defined else 250 }}');
+
+    const mapAbsen = L.map('mapAbsen').setView([officeLat, officeLng], 15);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(mapAbsen);
+    L.circle([officeLat, officeLng], { radius: officeRadius, color: '#2563eb', fillOpacity: 0.12 }).addTo(mapAbsen);
+    L.marker([officeLat, officeLng]).addTo(mapAbsen).bindPopup('Titik Kantor');
+
+    let userMarker = null;
+    const badgeEl = document.getElementById('gpsStatusBadge');
+    const detailEl = document.getElementById('gpsDetailText');
+    const btnGps = document.getElementById('btnAmbilGps');
+
+    function setCoords(lat, lng, acc, addr) {
+        document.querySelectorAll('.gps-lat').forEach(el => el.value = lat);
+        document.querySelectorAll('.gps-lng').forEach(el => el.value = lng);
+        document.querySelectorAll('.gps-acc').forEach(el => el.value = acc ?? '');
+        document.querySelectorAll('.gps-addr').forEach(el => el.value = addr ?? '');
+    }
+
+    async function reverseGeocode(lat, lng) {
+        try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 4000);
+            const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`, { signal: controller.signal });
+            clearTimeout(timer);
+            if (!res.ok) return '';
+            const json = await res.json();
+            return json.display_name || '';
+        } catch (e) {
+            return '';
+        }
+    }
+
+    function ambilGps() {
+        if (!navigator.geolocation) {
+            badgeEl.className = 'badge rounded-pill bg-secondary';
+            badgeEl.textContent = 'Tanpa GPS';
+            detailEl.textContent = 'Browser tidak mendukung GPS; absen tetap bisa dikirim.';
+            return;
+        }
+        badgeEl.className = 'badge rounded-pill bg-warning text-dark';
+        badgeEl.textContent = 'Mencari GPS...';
+        navigator.geolocation.getCurrentPosition(async function(pos) {
+            const lat = Number(pos.coords.latitude).toFixed(6);
+            const lng = Number(pos.coords.longitude).toFixed(6);
+            const acc = Math.round(pos.coords.accuracy || 0);
+
+            if (userMarker) mapAbsen.removeLayer(userMarker);
+            userMarker = L.circleMarker([lat, lng], { radius: 8, color: '#16a34a', fillColor: '#22c55e', fillOpacity: 0.9 }).addTo(mapAbsen);
+            mapAbsen.setView([lat, lng], 16);
+
+            const dist = Math.round(mapAbsen.distance([lat, lng], [officeLat, officeLng]));
+            const inside = dist <= officeRadius;
+            badgeEl.className = 'badge rounded-pill bg-' + (inside ? 'success' : 'danger');
+            badgeEl.textContent = inside ? 'Dalam Radius Kantor' : 'Di Luar Radius Kantor';
+            detailEl.textContent = `Jarak: ${dist} m · Akurasi ±${acc} m`;
+
+            setCoords(lat, lng, acc, '');
+            const addr = await reverseGeocode(lat, lng);
+            if (addr) setCoords(lat, lng, acc, addr);
+        }, function(err) {
+            badgeEl.className = 'badge rounded-pill bg-secondary';
+            badgeEl.textContent = 'Tanpa GPS (Tetap Bisa Absen)';
+            detailEl.textContent = (err.message || 'GPS ditolak/tidak tersedia') + ' — klik Absen Masuk/Pulang tetap bisa.';
+        }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+    }
+
+    btnGps.addEventListener('click', ambilGps);
+    ambilGps();
+
+    const adminMapEl = document.getElementById('mapAdminReport');
+    const gpsDataEl = document.getElementById('gpsPointsData');
+    if (adminMapEl && gpsDataEl) {
+        let gpsPoints = [];
+        try {
+            gpsPoints = JSON.parse(gpsDataEl.textContent || '[]');
+        } catch (e) {
+            gpsPoints = [];
+        }
+        const mapAdmin = L.map('mapAdminReport').setView([officeLat, officeLng], 13);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(mapAdmin);
+        L.circle([officeLat, officeLng], { radius: officeRadius, color: '#2563eb', fillOpacity: 0.1 }).addTo(mapAdmin);
+        const bounds = [[officeLat, officeLng]];
+        gpsPoints.forEach(p => {
+            if (typeof p.lat !== 'number' || typeof p.lng !== 'number') return;
+            const m = L.marker([p.lat, p.lng]).addTo(mapAdmin);
+            m.bindPopup(`<b>${p.nama || '-'}</b> (${p.tipe || '-'} ${p.jam || ''})<br>${p.tanggal || ''} · ${p.jarak ?? '-'} m<br><small>${p.alamat || '-'}</small>`);
+            bounds.push([p.lat, p.lng]);
+        });
+        if (bounds.length > 1) mapAdmin.fitBounds(bounds, { padding: [30, 30] });
+    }
+});
+</script>
+{% endblock %}

@@ -1,0 +1,112 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div>
+        <h4 class="fw-bold mb-1">
+            <i class="fa-solid fa-clock-rotate-left text-primary me-2"></i>Log Aktivitas Karyawan
+        </h4>
+        <p class="text-muted small mb-0">
+            Pantau riwayat aktivitas user di seluruh sistem (menampilkan hingga 500 log terbaru).
+        </p>
+    </div>
+    <a href="{{ url_for('export_excel', modul='log_aktivitas', user_id=filter_user_id, modul_filter=filter_modul, tgl_dari=tgl_dari, tgl_sampai=tgl_sampai, q=q) }}"
+       class="btn btn-success btn-sm px-3">
+        <i class="fa-solid fa-file-excel me-1"></i> Export Excel
+    </a>
+</div>
+
+<div class="card p-3 p-md-4 mb-4">
+    <form method="GET" action="{{ url_for('log_aktivitas') }}" class="row g-2 align-items-end">
+        <div class="col-12 col-md-3">
+            <label class="form-label small fw-semibold text-muted mb-1">Karyawan</label>
+            <select name="user_id" class="form-select form-select-sm">
+                <option value="">Semua Karyawan</option>
+                {% for u in daftar_user %}
+                <option value="{{ u.id }}" {{ 'selected' if filter_user_id == (u.id | string) else '' }}>
+                    {{ u.nama_lengkap }} (@{{ u.username }})
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-12 col-md-2">
+            <label class="form-label small fw-semibold text-muted mb-1">Modul</label>
+            <select name="modul" class="form-select form-select-sm">
+                <option value="">Semua Modul</option>
+                {% for m in daftar_modul %}
+                <option value="{{ m }}" {{ 'selected' if filter_modul == m else '' }}>{{ m }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="col-12 col-md-2">
+            <label class="form-label small fw-semibold text-muted mb-1">Dari Tanggal</label>
+            <input type="date" name="tgl_dari" value="{{ tgl_dari }}" class="form-control form-control-sm">
+        </div>
+        <div class="col-12 col-md-2">
+            <label class="form-label small fw-semibold text-muted mb-1">Sampai Tanggal</label>
+            <input type="date" name="tgl_sampai" value="{{ tgl_sampai }}" class="form-control form-control-sm">
+        </div>
+        <div class="col-12 col-md-2">
+            <label class="form-label small fw-semibold text-muted mb-1">Cari</label>
+            <input type="text" name="q" value="{{ q }}" placeholder="Aksi, deskripsi..." class="form-control form-control-sm">
+        </div>
+        <div class="col-12 col-md-1 d-flex gap-1">
+            <button type="submit" class="btn btn-primary btn-sm w-100" title="Filter">
+                <i class="fa-solid fa-filter"></i>
+            </button>
+            <a href="{{ url_for('log_aktivitas') }}" class="btn btn-light border btn-sm" title="Reset Filter">
+                <i class="fa-solid fa-rotate-left"></i>
+            </a>
+        </div>
+    </form>
+</div>
+
+<div class="card p-3 p-md-4">
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0" id="logTable">
+            <thead>
+                <tr>
+                    <th style="width: 155px;">Waktu</th>
+                    <th style="width: 180px;">Karyawan</th>
+                    <th style="width: 120px;">Modul</th>
+                    <th style="width: 160px;">Aksi</th>
+                    <th>Deskripsi</th>
+                    <th style="width: 120px;">IP Address</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for item in logs %}
+                {% set badge_cls =
+                    'bg-primary-subtle text-primary' if item.modul == 'Auth' else
+                    'bg-success-subtle text-success' if item.modul in ['Absensi', 'Agenda'] else
+                    'bg-warning-subtle text-warning-emphasis' if item.modul in ['Gudang', 'Request Barang', 'Inventory'] else
+                    'bg-danger-subtle text-danger' if item.modul in ['User', 'Service'] else
+                    'bg-info-subtle text-info-emphasis'
+                %}
+                <tr>
+                    <td class="small text-nowrap font-monospace">
+                        {{ item.waktu.strftime('%Y-%m-%d %H:%M:%S') if item.waktu else '-' }}
+                    </td>
+                    <td>
+                        <div class="fw-semibold small">{{ item.nama_lengkap }}</div>
+                        <div class="text-muted" style="font-size: .75rem;">@{{ item.username }}</div>
+                    </td>
+                    <td>
+                        <span class="badge rounded-pill {{ badge_cls }}">{{ item.modul }}</span>
+                    </td>
+                    <td class="small fw-semibold">{{ item.aksi }}</td>
+                    <td class="small text-secondary">{{ item.deskripsi or '-' }}</td>
+                    <td class="small text-muted font-monospace">{{ item.ip_address or '-' }}</td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="6" class="text-center text-muted py-4">
+                        <i class="fa-solid fa-inbox fa-2x mb-2 d-block opacity-50"></i>
+                        Belum ada log aktivitas yang tercatat.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

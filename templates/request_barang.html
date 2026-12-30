@@ -1,0 +1,268 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h4 class="fw-bold mb-0"><i class="fa-solid fa-clipboard-check text-primary me-1"></i> Request Barang</h4>
+        <div class="text-muted small">
+            {% if current_user.role == 'superadmin' %}
+                Kelola dan setujui (ACC) permintaan barang seluruh karyawan.
+            {% else %}
+                Hanya menampilkan request barang milik Anda sendiri beserta status ACC dari admin.
+            {% endif %}
+        </div>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{{ url_for('export_excel', modul='request_barang', tgl_dari=tgl_dari, tgl_sampai=tgl_sampai) }}" class="btn btn-success btn-sm px-3">
+            <i class="fa-solid fa-file-excel me-1"></i> Export Excel
+        </a>
+        <button type="button" class="btn btn-primary btn-sm px-3" data-bs-toggle="modal" data-bs-target="#modalRequestBarang">
+            <i class="fa-solid fa-plus me-1"></i> Buat Request Barang
+        </button>
+    </div>
+</div>
+
+<div class="card p-3 mb-3">
+    <form method="GET" action="{{ url_for('request_barang') }}" class="row g-2 align-items-end">
+        <div class="col-6 col-md-3">
+            <label class="form-label small fw-semibold text-muted mb-1">Dari Tanggal</label>
+            <input type="date" name="tgl_dari" value="{{ tgl_dari or '' }}" class="form-control form-control-sm">
+        </div>
+        <div class="col-6 col-md-3">
+            <label class="form-label small fw-semibold text-muted mb-1">Sampai Tanggal</label>
+            <input type="date" name="tgl_sampai" value="{{ tgl_sampai or '' }}" class="form-control form-control-sm">
+        </div>
+        <div class="col-12 col-md-auto d-flex gap-2">
+            <button type="submit" class="btn btn-primary btn-sm px-3"><i class="fa-solid fa-filter me-1"></i> Filter</button>
+            <a href="{{ url_for('request_barang') }}" class="btn btn-light border btn-sm" title="Reset"><i class="fa-solid fa-rotate-left"></i></a>
+        </div>
+    </form>
+</div>
+
+<div class="card p-3">
+    <div class="table-responsive">
+        <table class="table table-hover datatable align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Kode</th>
+                    {% if current_user.role == 'superadmin' %}
+                    <th>Pemohon</th>
+                    {% endif %}
+                    <th>Daftar Barang (Nama, Jumlah, Keterangan)</th>
+                    <th class="text-center">Total Qty</th>
+                    <th>Tanggal</th>
+                    <th>Status</th>
+                    <th>Catatan Admin</th>
+                    <th class="text-end">Aksi</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in records %}
+                {% set r = row.req %}
+                <tr>
+                    <td class="text-nowrap fw-semibold">REQ-{{ '%04d' % r.id }}</td>
+                    {% if current_user.role == 'superadmin' %}
+                    <td class="small fw-medium">{{ r.user.nama_lengkap if r.user else '-' }}</td>
+                    {% endif %}
+                    <td>
+                        <table class="table table-sm table-bordered mb-0 bg-white">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Nama Barang</th>
+                                    <th class="text-center" style="width:72px;">Jumlah</th>
+                                    <th>Keterangan untuk Apa</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for b in row.daftar_barang %}
+                                <tr>
+                                    <td class="fw-semibold small">{{ b.nama_barang }}</td>
+                                    <td class="text-center small">{{ b.jumlah }}</td>
+                                    <td class="small text-muted">{{ b.keterangan }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </td>
+                    <td class="text-center fw-bold">{{ row.total_jumlah }}</td>
+                    <td class="text-nowrap small">{{ r.tanggal_request.strftime('%Y-%m-%d %H:%M') if r.tanggal_request else '-' }}</td>
+                    <td class="text-nowrap">
+                        {% if r.status == 'Disetujui (ACC)' %}
+                            <span class="badge rounded-pill bg-success"><i class="fa-solid fa-check me-1"></i>ACC / Disetujui</span>
+                        {% elif r.status == 'Ditolak' %}
+                            <span class="badge rounded-pill bg-danger"><i class="fa-solid fa-xmark me-1"></i>Ditolak</span>
+                        {% else %}
+                            <span class="badge rounded-pill bg-warning text-dark"><i class="fa-solid fa-clock me-1"></i>Menunggu ACC</span>
+                        {% endif %}
+                        {% if r.reviewer and r.tanggal_keputusan %}
+                            <div class="text-muted" style="font-size:.72rem;">
+                                oleh {{ r.reviewer.nama_lengkap }} · {{ r.tanggal_keputusan.strftime('%d/%m %H:%M') }}
+                            </div>
+                        {% endif %}
+                    </td>
+                    <td class="small">{{ r.catatan_admin or '-' }}</td>
+                    <td class="text-end text-nowrap">
+                        {% if current_user.role == 'superadmin' %}
+                            <button type="button" class="btn btn-sm btn-primary btn-review-req"
+                                    data-id="{{ r.id }}"
+                                    data-kode="REQ-{{ '%04d' % r.id }}"
+                                    data-pemohon="{{ r.user.nama_lengkap if r.user else '-' }}"
+                                    data-status="{{ r.status }}"
+                                    data-catatan="{{ r.catatan_admin or '' }}">
+                                <i class="fa-solid fa-gavel me-1"></i> Proses
+                            </button>
+                        {% endif %}
+
+                        {% if current_user.role == 'superadmin' or r.status == 'Menunggu ACC' %}
+                            <form method="POST" action="{{ url_for('hapus_request_barang', id=r.id) }}" class="d-inline"
+                                  onsubmit="return confirm('Hapus request REQ-{{ '%04d' % r.id }}?')">
+                                <button type="submit" class="btn btn-sm btn-outline-danger" title="Hapus">
+                                    <i class="fa-solid fa-trash"></i>
+                                </button>
+                            </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Modal Buat Request Barang -->
+<div class="modal fade" id="modalRequestBarang" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <form method="POST" id="formRequestBarang" class="modal-content border-0 rounded-4">
+      <div class="modal-header border-0 pb-1">
+        <h5 class="modal-title fw-bold">Form Request Barang</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <label class="small text-muted fw-semibold mb-0">Daftar Barang yang Diminta</label>
+            <button type="button" class="btn btn-outline-primary btn-sm" id="btnTambahBarisReq">
+                <i class="fa-solid fa-plus me-1"></i> Tambah Barang
+            </button>
+        </div>
+
+        <div class="table-responsive border rounded-3 mb-2">
+            <table class="table table-sm align-middle mb-0" id="tabelInputReq">
+                <thead class="table-light">
+                    <tr>
+                        <th>Nama Barang</th>
+                        <th style="width:110px;">Jumlah</th>
+                        <th>Keterangan untuk Apa</th>
+                        <th style="width:48px;"></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><input type="text" name="nama_barang[]" class="form-control form-control-sm" placeholder="Contoh: Kabel LAN Cat6" required></td>
+                        <td><input type="number" name="jumlah[]" class="form-control form-control-sm" min="1" value="1" required></td>
+                        <td><input type="text" name="keterangan[]" class="form-control form-control-sm" placeholder="Untuk instalasi ruang server..."></td>
+                        <td class="text-center">
+                            <button type="button" class="btn btn-sm btn-outline-danger btn-hapus-req" title="Hapus baris"><i class="fa-solid fa-xmark"></i></button>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+        <input type="hidden" name="items_json" id="reqItemsJson">
+      </div>
+      <div class="modal-footer border-0 pt-0">
+        <button type="submit" class="btn btn-primary w-100 py-2">Kirim Request Barang</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Aksi Persetujuan Admin -->
+{% if current_user.role == 'superadmin' %}
+<div class="modal fade" id="modalReviewReq" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="POST" id="formReviewReq" class="modal-content border-0 rounded-4">
+      <div class="modal-header border-0 pb-1">
+        <h5 class="modal-title fw-bold" id="reviewReqTitle">Persetujuan Request</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="small text-muted mb-3" id="reviewReqMeta"></div>
+
+        <label class="small text-muted fw-semibold">Keputusan Admin</label>
+        <select name="keputusan" id="reviewKeputusan" class="form-select mb-3" required>
+            <option value="acc">ACC / Disetujui</option>
+            <option value="tolak">Tolak</option>
+        </select>
+
+        <label class="small text-muted fw-semibold">Catatan Admin (Opsional)</label>
+        <textarea name="catatan_admin" id="reviewCatatan" class="form-control" rows="3" placeholder="Contoh: Silakan ambil di gudang / stok kosong..."></textarea>
+      </div>
+      <div class="modal-footer border-0 pt-0">
+        <button type="submit" class="btn btn-success w-100 py-2">Simpan Keputusan</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const tbody = document.querySelector('#tabelInputReq tbody');
+    const btnAdd = document.getElementById('btnTambahBarisReq');
+    const form = document.getElementById('formRequestBarang');
+    const hiddenJson = document.getElementById('reqItemsJson');
+
+    btnAdd.addEventListener('click', function() {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td><input type="text" name="nama_barang[]" class="form-control form-control-sm" placeholder="Contoh: Kabel LAN Cat6" required></td>
+            <td><input type="number" name="jumlah[]" class="form-control form-control-sm" min="1" value="1" required></td>
+            <td><input type="text" name="keterangan[]" class="form-control form-control-sm" placeholder="Untuk instalasi ruang server..."></td>
+            <td class="text-center">
+                <button type="button" class="btn btn-sm btn-outline-danger btn-hapus-req" title="Hapus baris"><i class="fa-solid fa-xmark"></i></button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+
+    tbody.addEventListener('click', function(e) {
+        const btn = e.target.closest('.btn-hapus-req');
+        if (!btn) return;
+        if (tbody.querySelectorAll('tr').length <= 1) return;
+        btn.closest('tr').remove();
+    });
+
+    form.addEventListener('submit', function() {
+        const rows = [];
+        tbody.querySelectorAll('tr').forEach(tr => {
+            const nama = tr.querySelector('input[name="nama_barang[]"]')?.value.trim() || '';
+            const jml = parseInt(tr.querySelector('input[name="jumlah[]"]')?.value || '0', 10);
+            const ket = tr.querySelector('input[name="keterangan[]"]')?.value.trim() || '';
+            if (nama && jml > 0) rows.push({ nama_barang: nama, jumlah: jml, keterangan: ket });
+        });
+        hiddenJson.value = JSON.stringify(rows);
+    });
+
+    {% if current_user.role == 'superadmin' %}
+    const reviewModalEl = document.getElementById('modalReviewReq');
+    const reviewModal = new bootstrap.Modal(reviewModalEl);
+    const reviewForm = document.getElementById('formReviewReq');
+    const reviewTitle = document.getElementById('reviewReqTitle');
+    const reviewMeta = document.getElementById('reviewReqMeta');
+    const reviewKeputusan = document.getElementById('reviewKeputusan');
+    const reviewCatatan = document.getElementById('reviewCatatan');
+
+    document.addEventListener('click', function(e) {
+        const btn = e.target.closest('.btn-review-req');
+        if (!btn) return;
+        const id = btn.dataset.id;
+        reviewForm.action = `/request-barang/aksi/${id}`;
+        reviewTitle.textContent = `Proses ${btn.dataset.kode}`;
+        reviewMeta.textContent = `Pemohon: ${btn.dataset.pemohon} · Status saat ini: ${btn.dataset.status}`;
+        reviewKeputusan.value = (btn.dataset.status || '').includes('Tolak') ? 'tolak' : 'acc';
+        reviewCatatan.value = btn.dataset.catatan || '';
+        reviewModal.show();
+    });
+    {% endif %}
+});
+</script>
+{% endblock %}

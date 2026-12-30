@@ -1,0 +1,427 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div>
+        <h4 class="fw-bold mb-1">
+            <i class="fa-solid fa-chart-pie text-primary me-2"></i>Dashboard {{ 'Admin' if current_user.role == 'superadmin' else 'Karyawan' }}
+        </h4>
+        <div class="text-muted small">Halo, <strong>{{ current_user.nama_lengkap }}</strong> · Ringkasan operasional kantor hari ini.</div>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        <a href="{{ url_for('absensi') }}" class="btn btn-outline-primary btn-sm">
+            <i class="fa-solid fa-fingerprint me-1"></i> Absensi
+        </a>
+        <a href="{{ url_for('agenda') }}" class="btn btn-outline-secondary btn-sm">
+            <i class="fa-solid fa-calendar-check me-1"></i> Agenda
+        </a>
+        {% if current_user.role == 'superadmin' %}
+        <a href="{{ url_for('log_aktivitas') }}" class="btn btn-primary btn-sm">
+            <i class="fa-solid fa-clock-rotate-left me-1"></i> Log Aktivitas
+        </a>
+        {% endif %}
+    </div>
+</div>
+
+<!-- KPI Cards -->
+<div class="row g-3 mb-4">
+    {% if current_user.role == 'superadmin' %}
+    <div class="col-6 col-md-4 col-xl-2">
+        <a href="{{ url_for('inventory') }}" class="text-decoration-none">
+            <div class="card hover-lift p-3 h-100 border-start border-4 border-primary">
+                <div class="d-flex justify-content-between align-items-center">
+                    <span class="text-muted small fw-semibold">Inventory</span>
+                    <i class="fa-solid fa-boxes-stacked text-primary opacity-75"></i>
+                </div>
+                <div class="fs-3 fw-bold text-dark mt-2">{{ total_inv }}</div>
+                <div class="text-muted" style="font-size:.72rem;">Total aset tercatat</div>
+            </div>
+        </a>
+    </div>
+    {% endif %}
+    <div class="col-6 col-md-4 col-xl-2">
+        <a href="{{ url_for('gudang') }}" class="text-decoration-none">
+            <div class="card hover-lift p-3 h-100 border-start border-4 border-info">
+                <div class="d-flex justify-content-between align-items-center">
+                    <span class="text-muted small fw-semibold">Gudang</span>
+                    <i class="fa-solid fa-truck-ramp-box text-info opacity-75"></i>
+                </div>
+                <div class="fs-3 fw-bold text-dark mt-2">{{ total_gudang }}</div>
+                <div class="text-muted" style="font-size:.72rem;">Transaksi masuk/keluar</div>
+            </div>
+        </a>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+        <a href="{{ url_for('service') }}" class="text-decoration-none">
+            <div class="card hover-lift p-3 h-100 border-start border-4 border-warning">
+                <div class="d-flex justify-content-between align-items-center">
+                    <span class="text-muted small fw-semibold">Service Aktif</span>
+                    <i class="fa-solid fa-screwdriver-wrench text-warning opacity-75"></i>
+                </div>
+                <div class="fs-3 fw-bold text-dark mt-2">{{ total_service_aktif }}</div>
+                <div class="text-muted" style="font-size:.72rem;">Sedang diproses</div>
+            </div>
+        </a>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+        <a href="{{ url_for('request_barang') }}" class="text-decoration-none">
+            <div class="card hover-lift p-3 h-100 border-start border-4 border-danger">
+                <div class="d-flex justify-content-between align-items-center">
+                    <span class="text-muted small fw-semibold">Request</span>
+                    <i class="fa-solid fa-clipboard-check text-danger opacity-75"></i>
+                </div>
+                <div class="fs-3 fw-bold text-dark mt-2">{{ total_request_pending }}</div>
+                <div class="text-muted" style="font-size:.72rem;">Menunggu ACC</div>
+            </div>
+        </a>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+        <a href="{{ url_for('agenda') }}" class="text-decoration-none">
+            <div class="card hover-lift p-3 h-100 border-start border-4 border-success">
+                <div class="d-flex justify-content-between align-items-center">
+                    <span class="text-muted small fw-semibold">Agenda</span>
+                    <i class="fa-solid fa-calendar-check text-success opacity-75"></i>
+                </div>
+                <div class="fs-3 fw-bold text-dark mt-2">{{ total_agenda }}</div>
+                <div class="text-muted" style="font-size:.72rem;">Total kegiatan</div>
+            </div>
+        </a>
+    </div>
+    <div class="col-6 col-md-4 col-xl-2">
+        <a href="{{ url_for('absensi') }}" class="text-decoration-none">
+            <div class="card hover-lift p-3 h-100 border-start border-4 border-dark">
+                <div class="d-flex justify-content-between align-items-center">
+                    <span class="text-muted small fw-semibold">Absen Hari Ini</span>
+                    <i class="fa-solid fa-fingerprint text-dark opacity-75"></i>
+                </div>
+                <div class="fs-3 fw-bold text-dark mt-2">{{ total_absen_hari_ini }}</div>
+                <div class="text-muted" style="font-size:.72rem;">
+                    {% if dashboard_stats %}dari {{ dashboard_stats.total_karyawan }} user{% else %}Presensi Anda{% endif %}
+                </div>
+            </div>
+        </a>
+    </div>
+</div>
+
+{% if current_user.role == 'superadmin' and admin_alerts %}
+    {% if admin_alerts.total_alert > 0 %}
+    <div class="card border-warning border-2 p-3 p-md-4 mb-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <h6 class="fw-bold mb-0 text-dark">
+                <i class="fa-solid fa-triangle-exclamation text-warning me-1"></i> Alert Perhatian Admin
+            </h6>
+            <span class="badge rounded-pill bg-danger">{{ admin_alerts.total_alert }} Alert Aktif</span>
+        </div>
+
+        <div class="row g-3">
+            <div class="col-md-6 col-xl-3">
+                <div class="border rounded-3 p-3 h-100 bg-light-subtle">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="fw-bold small text-danger">
+                            <i class="fa-solid fa-boxes-packing me-1"></i> Stok Gudang Menipis
+                        </span>
+                        <span class="badge rounded-pill bg-danger">{{ admin_alerts.stok_menipis|length }}</span>
+                    </div>
+                    {% if admin_alerts.stok_menipis %}
+                        <ul class="list-unstyled small mb-2">
+                            {% for s in admin_alerts.stok_menipis[:5] %}
+                            <li class="d-flex justify-content-between py-1 border-bottom">
+                                <span class="text-truncate pe-2">{{ s.nama_barang }}</span>
+                                <span class="fw-bold {{ 'text-danger' if s.stok <= 0 else 'text-warning-emphasis' }}">
+                                    {{ 'Habis (0)' if s.stok <= 0 else ('Sisa ' ~ s.stok) }}
+                                </span>
+                            </li>
+                            {% endfor %}
+                        </ul>
+                        <a href="{{ url_for('gudang') }}" class="btn btn-sm btn-outline-danger w-100">Cek Gudang</a>
+                    {% else %}
+                        <div class="text-muted small">Semua stok di atas batas {{ admin_alerts.batas_stok }}.</div>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="col-md-6 col-xl-3">
+                <div class="border rounded-3 p-3 h-100 bg-light-subtle">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="fw-bold small text-warning-emphasis">
+                            <i class="fa-solid fa-clock-rotate-left me-1"></i> Service Terlalu Lama
+                        </span>
+                        <span class="badge rounded-pill bg-warning text-dark">{{ admin_alerts.service_lama|length }}</span>
+                    </div>
+                    {% if admin_alerts.service_lama %}
+                        <ul class="list-unstyled small mb-2">
+                            {% for sv in admin_alerts.service_lama[:5] %}
+                            <li class="d-flex justify-content-between py-1 border-bottom">
+                                <span class="text-truncate pe-2">{{ sv.nama_barang }}</span>
+                                <span class="fw-bold text-danger text-nowrap">{{ sv.hari }} hari</span>
+                            </li>
+                            {% endfor %}
+                        </ul>
+                        <a href="{{ url_for('service') }}" class="btn btn-sm btn-outline-warning text-dark w-100">Cek Service</a>
+                    {% else %}
+                        <div class="text-muted small">Tidak ada barang service &ge; {{ admin_alerts.batas_hari_service }} hari.</div>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="col-md-6 col-xl-3">
+                <div class="border rounded-3 p-3 h-100 bg-light-subtle">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="fw-bold small text-primary">
+                            <i class="fa-solid fa-clipboard-check me-1"></i> Request Barang Baru
+                        </span>
+                        <span class="badge rounded-pill bg-primary">{{ admin_alerts.request_baru|length }}</span>
+                    </div>
+                    {% if admin_alerts.request_baru %}
+                        <ul class="list-unstyled small mb-2">
+                            {% for rq in admin_alerts.request_baru[:5] %}
+                            <li class="d-flex justify-content-between py-1 border-bottom">
+                                <span class="text-truncate pe-2"><strong>{{ rq.kode }}</strong> · {{ rq.pemohon }}</span>
+                                <span class="fw-bold text-primary text-nowrap">{{ rq.total_qty }} pcs</span>
+                            </li>
+                            {% endfor %}
+                        </ul>
+                        <a href="{{ url_for('request_barang') }}" class="btn btn-sm btn-outline-primary w-100">Proses ACC</a>
+                    {% else %}
+                        <div class="text-muted small">Tidak ada permintaan menunggu ACC.</div>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="col-md-6 col-xl-3">
+                <div class="border rounded-3 p-3 h-100 bg-light-subtle">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="fw-bold small text-danger">
+                            <i class="fa-solid fa-ticket me-1"></i> Tiket Dekat Deadline
+                        </span>
+                        <span class="badge rounded-pill bg-danger">{{ admin_alerts.tiket_deadline|length }}</span>
+                    </div>
+                    {% if admin_alerts.tiket_deadline %}
+                        <ul class="list-unstyled small mb-2">
+                            {% for tk in admin_alerts.tiket_deadline[:5] %}
+                            <li class="d-flex justify-content-between py-1 border-bottom">
+                                <span class="text-truncate pe-2"><strong>{{ tk.kode_tiket }}</strong> · {{ tk.judul }}</span>
+                                <span class="fw-bold {{ 'text-danger' if tk.overdue else 'text-warning-emphasis' }} text-nowrap">
+                                    {{ 'Lewat ' ~ (tk.sisa_hari * -1) ~ 'h' if tk.overdue else ('Hari Ini' if tk.sisa_hari == 0 else 'H-' ~ tk.sisa_hari) }}
+                                </span>
+                            </li>
+                            {% endfor %}
+                        </ul>
+                        <a href="{{ url_for('tiket_pekerjaan') }}" class="btn btn-sm btn-outline-danger w-100">Cek Tiket</a>
+                    {% else %}
+                        <div class="text-muted small">Tidak ada tiket mendekati deadline (&le; 3 hari).</div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </div>
+    {% else %}
+    <div class="alert alert-success border-0 shadow-sm rounded-3 mb-4">
+        <i class="fa-solid fa-circle-check me-1"></i> Semua aman: tidak ada stok menipis, service overdue, maupun request menunggu ACC.
+    </div>
+    {% endif %}
+{% endif %}
+
+{% if current_user.role == 'superadmin' and dashboard_stats %}
+<!-- Interactive Charts Row -->
+<div class="row g-3 mb-4">
+    <div class="col-lg-5">
+        <div class="card p-3 p-md-4 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h6 class="fw-bold mb-0"><i class="fa-solid fa-chart-line text-primary me-1"></i> Tren Absensi 7 Hari Terakhir</h6>
+                <a href="{{ url_for('absensi') }}" class="small text-decoration-none">Detail &rarr;</a>
+            </div>
+            <div style="position: relative; height: 220px;">
+                <canvas id="chartAbsensi"></canvas>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-3">
+        <div class="card p-3 p-md-4 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h6 class="fw-bold mb-0"><i class="fa-solid fa-chart-column text-info me-1"></i> Arus Gudang</h6>
+                <a href="{{ url_for('gudang') }}" class="small text-decoration-none">Detail &rarr;</a>
+            </div>
+            <div style="position: relative; height: 220px;">
+                <canvas id="chartGudang"></canvas>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-4">
+        <div class="card p-3 p-md-4 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h6 class="fw-bold mb-0"><i class="fa-solid fa-chart-pie text-success me-1"></i> Aktivitas per Modul</h6>
+                <a href="{{ url_for('log_aktivitas') }}" class="small text-decoration-none">Log &rarr;</a>
+            </div>
+            <div style="position: relative; height: 220px;">
+                <canvas id="chartLogModul"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Detailed Operational Panels -->
+<div class="row g-3">
+    <div class="col-lg-5">
+        <div class="card p-3 p-md-4 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h6 class="fw-bold mb-0"><i class="fa-solid fa-clock-rotate-left text-primary me-1"></i> Aktivitas Karyawan Terbaru</h6>
+                <a href="{{ url_for('log_aktivitas') }}" class="btn btn-sm btn-outline-primary">Lihat Semua</a>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead>
+                        <tr><th>Waktu</th><th>Karyawan</th><th>Aksi</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for lg in dashboard_stats.recent_logs %}
+                        <tr>
+                            <td class="small text-muted text-nowrap font-monospace">{{ lg.waktu.strftime('%d/%m %H:%M') if lg.waktu else '-' }}</td>
+                            <td class="small fw-semibold">{{ lg.nama_lengkap }}</td>
+                            <td class="small">
+                                <span class="badge rounded-pill bg-primary-subtle text-primary me-1">{{ lg.modul }}</span>
+                                {{ lg.aksi }}
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="3" class="text-center text-muted small py-3">Belum ada aktivitas tercatat.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="card p-3 p-md-4 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h6 class="fw-bold mb-0"><i class="fa-solid fa-calendar-day text-success me-1"></i> Agenda Terbaru</h6>
+                <a href="{{ url_for('agenda') }}" class="btn btn-sm btn-outline-success">Semua</a>
+            </div>
+            <ul class="list-group list-group-flush small">
+                {% for ag in dashboard_stats.recent_agendas %}
+                <li class="list-group-item px-0 py-2 d-flex justify-content-between align-items-start gap-2">
+                    <div class="min-w-0">
+                        <div class="fw-semibold text-truncate">{{ ag.kegiatan }}</div>
+                        <div class="text-muted" style="font-size:.75rem;">{{ ag.user.nama_lengkap }} · {{ ag.tanggal }}</div>
+                    </div>
+                    <span class="badge rounded-pill {{ 'bg-success-subtle text-success' if ag.status == 'Selesai' else 'bg-warning-subtle text-warning-emphasis' }}">
+                        {{ ag.status }}
+                    </span>
+                </li>
+                {% else %}
+                <li class="list-group-item px-0 text-center text-muted py-3">Belum ada agenda.</li>
+                {% endfor %}
+            </ul>
+        </div>
+    </div>
+
+    <div class="col-lg-3">
+        <div class="card p-3 p-md-4 h-100">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h6 class="fw-bold mb-0"><i class="fa-solid fa-user-check text-dark me-1"></i> Absen Hari Ini</h6>
+                <a href="{{ url_for('absensi') }}" class="btn btn-sm btn-outline-dark">Detail</a>
+            </div>
+            <ul class="list-group list-group-flush small">
+                {% for ab in dashboard_stats.absensi_hari_ini_list %}
+                <li class="list-group-item px-0 py-2 d-flex justify-content-between align-items-center gap-2">
+                    <div class="min-w-0">
+                        <div class="fw-semibold text-truncate">{{ ab.user.nama_lengkap }}</div>
+                        <div class="text-muted" style="font-size:.75rem;">
+                            {{ ab.jam_masuk or '-' }} - {{ ab.jam_pulang or '...' }}
+                        </div>
+                    </div>
+                    <span class="badge rounded-pill {{ 'bg-success-subtle text-success' if (ab.status or '').startswith('Hadir') else 'bg-info-subtle text-info-emphasis' }}">
+                        {{ 'Hadir' if (ab.status or '').startswith('Hadir') else ab.status }}
+                    </span>
+                </li>
+                {% else %}
+                <li class="list-group-item px-0 text-center text-muted py-3">Belum ada absensi hari ini.</li>
+                {% endfor %}
+            </ul>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const absenCtx = document.getElementById('chartAbsensi');
+    if (absenCtx) {
+        new Chart(absenCtx, {
+            type: 'line',
+            data: {
+                labels: {{ dashboard_stats.chart_absen_labels | tojson }},
+                datasets: [
+                    {
+                        label: 'Hadir',
+                        data: {{ dashboard_stats.chart_absen_hadir | tojson }},
+                        borderColor: '#2563eb',
+                        backgroundColor: 'rgba(37,99,235,.12)',
+                        fill: true,
+                        tension: 0.35
+                    },
+                    {
+                        label: 'Izin / Cuti / Sakit',
+                        data: {{ dashboard_stats.chart_absen_izin | tojson }},
+                        borderColor: '#f59e0b',
+                        backgroundColor: 'rgba(245,158,11,.12)',
+                        fill: true,
+                        tension: 0.35
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { position: 'bottom', labels: { boxWidth: 10 } } },
+                scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+            }
+        });
+    }
+
+    const gudangCtx = document.getElementById('chartGudang');
+    if (gudangCtx) {
+        new Chart(gudangCtx, {
+            type: 'bar',
+            data: {
+                labels: ['Masuk', 'Keluar'],
+                datasets: [{
+                    label: 'Total Unit',
+                    data: [{{ dashboard_stats.gudang_masuk }}, {{ dashboard_stats.gudang_keluar }}],
+                    backgroundColor: ['#10b981', '#ef4444'],
+                    borderRadius: 8
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+            }
+        });
+    }
+
+    const logCtx = document.getElementById('chartLogModul');
+    if (logCtx) {
+        const logLabels = {{ dashboard_stats.chart_log_labels | tojson }};
+        const logValues = {{ dashboard_stats.chart_log_values | tojson }};
+        new Chart(logCtx, {
+            type: 'doughnut',
+            data: {
+                labels: logLabels.length ? logLabels : ['Belum ada log'],
+                datasets: [{
+                    data: logValues.length ? logValues : [1],
+                    backgroundColor: ['#2563eb', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#64748b', '#ec4899']
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { position: 'bottom', labels: { boxWidth: 10 } } }
+            }
+        });
+    }
+});
+</script>
+{% endif %}
+{% endblock %}

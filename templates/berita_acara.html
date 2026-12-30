@@ -1,0 +1,326 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h4 class="fw-bold mb-0"><i class="fa-solid fa-file-contract text-primary me-1"></i> Berita Acara Lapangan</h4>
+        <div class="text-muted small">Dokumentasi detail pekerjaan, serah terima, inspeksi, & kejadian lapangan siap cetak A4.</div>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{{ url_for('export_excel', modul='berita_acara', tgl_dari=tgl_dari, tgl_sampai=tgl_sampai) }}" class="btn btn-success btn-sm px-3">
+            <i class="fa-solid fa-file-excel me-1"></i> Export Excel
+        </a>
+        <button type="button" class="btn btn-primary btn-sm px-3" data-bs-toggle="modal" data-bs-target="#modalBeritaAcara">
+            <i class="fa-solid fa-plus me-1"></i> Buat Berita Acara
+        </button>
+    </div>
+</div>
+
+<div class="card p-3 mb-3">
+    <form method="GET" action="{{ url_for('berita_acara') }}" class="row g-2 align-items-end">
+        <div class="col-6 col-md-3">
+            <label class="form-label small fw-semibold text-muted mb-1">Dari Tanggal</label>
+            <input type="date" name="tgl_dari" value="{{ tgl_dari or '' }}" class="form-control form-control-sm">
+        </div>
+        <div class="col-6 col-md-3">
+            <label class="form-label small fw-semibold text-muted mb-1">Sampai Tanggal</label>
+            <input type="date" name="tgl_sampai" value="{{ tgl_sampai or '' }}" class="form-control form-control-sm">
+        </div>
+        <div class="col-12 col-md-auto d-flex gap-2">
+            <button type="submit" class="btn btn-primary btn-sm px-3"><i class="fa-solid fa-filter me-1"></i> Filter</button>
+            <a href="{{ url_for('berita_acara') }}" class="btn btn-light border btn-sm" title="Reset"><i class="fa-solid fa-rotate-left"></i></a>
+        </div>
+    </form>
+</div>
+
+<div class="card p-3">
+    <div class="table-responsive">
+        <table class="table table-hover datatable align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Nomor BA</th>
+                    <th>Tanggal</th>
+                    <th>Jenis & Judul</th>
+                    <th>Lokasi</th>
+                    <th>Pihak Terkait</th>
+                    <th>Item</th>
+                    <th>Status</th>
+                    <th class="text-end">Aksi</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for ba in records %}
+                <tr>
+                    <td class="fw-semibold text-nowrap font-monospace small">{{ ba.nomor_ba }}</td>
+                    <td class="text-nowrap small">{{ ba.tanggal }}</td>
+                    <td>
+                        <div class="fw-bold small">{{ ba.judul }}</div>
+                        <span class="badge rounded-pill bg-primary-subtle text-primary" style="font-size:.7rem;">{{ ba.jenis_ba }}</span>
+                    </td>
+                    <td class="small">
+                        <div>{{ ba.lokasi_lapangan }}</div>
+                        <div class="text-muted" style="font-size:.75rem;">{{ ba.kota }}</div>
+                    </td>
+                    <td class="small">
+                        <div><strong>I:</strong> {{ ba.pihak_pertama_nama }}</div>
+                        <div><strong>II:</strong> {{ ba.pihak_kedua_nama }}</div>
+                    </td>
+                    <td class="text-center small">{{ ba.items | length }}</td>
+                    <td>
+                        <span class="badge rounded-pill {{ 'bg-success-subtle text-success' if ba.status in ['Final', 'Disetujui'] else 'bg-secondary-subtle text-secondary' }}">
+                            {{ ba.status }}
+                        </span>
+                        {% if ba.diubah_pada %}
+                        <div class="text-muted mt-1" style="font-size:.7rem;">
+                            <i class="fa-solid fa-pen-to-square me-1"></i>Diedit: {{ ba.diubah_pada.strftime('%d/%m/%Y %H:%M') }}
+                            {% if ba.diubah_oleh %}<br>oleh {{ ba.diubah_oleh }}{% endif %}
+                        </div>
+                        {% endif %}
+                    </td>
+                    <td class="text-end text-nowrap">
+                        <button type="button" class="btn btn-outline-warning btn-sm btn-edit-ba"
+                                data-id="{{ ba.id }}"
+                                data-url="{{ url_for('edit_berita_acara', id=ba.id) }}"
+                                data-payload='{{ payload_map[ba.id] | tojson }}'
+                                title="Edit">
+                            <i class="fa-solid fa-pen"></i>
+                        </button>
+                        <a href="{{ url_for('cetak_berita_acara', id=ba.id) }}" target="_blank" class="btn btn-outline-primary btn-sm" title="Cetak A4">
+                            <i class="fa-solid fa-print"></i> Cetak A4
+                        </a>
+                        <a href="{{ url_for('hapus_berita_acara', id=ba.id) }}" class="btn btn-outline-danger btn-sm"
+                           onclick="return confirm('Hapus Berita Acara {{ ba.nomor_ba }}?');" title="Hapus">
+                            <i class="fa-solid fa-trash"></i>
+                        </a>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Modal Tambah Berita Acara -->
+<div class="modal fade" id="modalBeritaAcara" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <form method="POST" action="{{ url_for('berita_acara') }}" class="modal-content border-0 shadow-lg rounded-4">
+            <div class="modal-header bg-primary text-white">
+                <h5 class="modal-title fw-bold"><i class="fa-solid fa-file-contract me-2"></i>Buat Berita Acara Lapangan</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-4">
+                <h6 class="fw-bold text-primary border-bottom pb-2 mb-3">1. Identitas & Waktu Pelaksanaan</h6>
+                <div class="row g-3 mb-4">
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Nomor BA <span class="text-muted">(opsional, auto jika kosong)</span></label>
+                        <input type="text" name="nomor_ba" class="form-control form-control-sm" placeholder="Contoh: BA/0001/12/2026">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Jenis Berita Acara *</label>
+                        <select name="jenis_ba" class="form-select form-select-sm" required>
+                            <option value="Pekerjaan / Instalasi">Pekerjaan / Instalasi</option>
+                            <option value="Serah Terima">Serah Terima</option>
+                            <option value="Inspeksi / Pengecekan">Inspeksi / Pengecekan</option>
+                            <option value="Maintenance / Perbaikan">Maintenance / Perbaikan</option>
+                            <option value="Kejadian / Insiden">Kejadian / Insiden</option>
+                            <option value="Lainnya">Lainnya</option>
+                        </select>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Status Dokumen</label>
+                        <select name="status" class="form-select form-select-sm">
+                            <option value="Final">Final</option>
+                            <option value="Draft">Draft</option>
+                            <option value="Disetujui">Disetujui</option>
+                        </select>
+                    </div>
+                    <div class="col-md-8">
+                        <label class="form-label small fw-semibold">Judul Berita Acara *</label>
+                        <input type="text" name="judul" class="form-control form-control-sm" required placeholder="Contoh: Berita Acara Instalasi & Uji Fungsi Perangkat CCTV">
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Tanggal *</label>
+                        <input type="date" name="tanggal" value="{{ today }}" class="form-control form-control-sm" required>
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-semibold">Jam Mulai</label>
+                        <input type="time" name="waktu_mulai" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-md-2">
+                        <label class="form-label small fw-semibold">Jam Selesai</label>
+                        <input type="time" name="waktu_selesai" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-semibold">Kota *</label>
+                        <input type="text" name="kota" class="form-control form-control-sm" required placeholder="Bandung / Jakarta">
+                    </div>
+                    <div class="col-md-5">
+                        <label class="form-label small fw-semibold">Lokasi Lapangan *</label>
+                        <input type="text" name="lokasi_lapangan" class="form-control form-control-sm" required placeholder="Nama gedung, ruangan, alamat lengkap">
+                    </div>
+                </div>
+
+                <h6 class="fw-bold text-primary border-bottom pb-2 mb-3">2. Data Para Pihak</h6>
+                <div class="row g-3 mb-4">
+                    <div class="col-md-6">
+                        <div class="border rounded-3 p-3 bg-light-subtle">
+                            <div class="fw-bold small mb-2">PIHAK PERTAMA (Pelaksana / Internal)</div>
+                            <input type="text" name="pihak_pertama_nama" class="form-control form-control-sm mb-2" required placeholder="Nama lengkap *">
+                            <input type="text" name="pihak_pertama_jabatan" class="form-control form-control-sm mb-2" placeholder="Jabatan (Teknisi / Supervisor)">
+                            <input type="text" name="pihak_pertama_instansi" class="form-control form-control-sm" placeholder="Instansi / Divisi">
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="border rounded-3 p-3 bg-light-subtle">
+                            <div class="fw-bold small mb-2">PIHAK KEDUA (Penerima / Klien / PIC Lapangan)</div>
+                            <input type="text" name="pihak_kedua_nama" class="form-control form-control-sm mb-2" required placeholder="Nama lengkap *">
+                            <input type="text" name="pihak_kedua_jabatan" class="form-control form-control-sm mb-2" placeholder="Jabatan / Posisi">
+                            <input type="text" name="pihak_kedua_instansi" class="form-control form-control-sm" placeholder="Instansi / Perusahaan">
+                        </div>
+                    </div>
+                </div>
+
+                <h6 class="fw-bold text-primary border-bottom pb-2 mb-3">3. Uraian Detail, Temuan & Kesimpulan</h6>
+                <div class="row g-3 mb-4">
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Uraian Pekerjaan / Kronologi Lapangan *</label>
+                        <textarea name="uraian_pekerjaan" rows="3" class="form-control form-control-sm" required placeholder="Jelaskan secara detail pekerjaan, kegiatan, atau kronologi di lapangan..."></textarea>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Hasil / Temuan Lapangan</label>
+                        <textarea name="hasil_temuan" rows="2" class="form-control form-control-sm" placeholder="Kondisi akhir, hasil pengujian, atau kendala yang ditemukan..."></textarea>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label small fw-semibold">Kesimpulan & Rekomendasi</label>
+                        <textarea name="kesimpulan" rows="2" class="form-control form-control-sm" placeholder="Kesimpulan akhir dan tindak lanjut jika ada..."></textarea>
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small fw-semibold">Catatan Tambahan</label>
+                        <input type="text" name="catatan_tambahan" class="form-control form-control-sm" placeholder="Catatan lain (opsional)">
+                    </div>
+                </div>
+
+                <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
+                    <h6 class="fw-bold text-primary mb-0">4. Daftar Barang / Material / Checklist Lapangan</h6>
+                    <button type="button" class="btn btn-outline-primary btn-sm" id="btnTambahItemBA">
+                        <i class="fa-solid fa-plus me-1"></i> Tambah Baris
+                    </button>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-sm table-bordered align-middle" id="tblItemBA">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Nama Barang / Item</th>
+                                <th>Spesifikasi / SN</th>
+                                <th style="width:80px;">Qty</th>
+                                <th style="width:100px;">Satuan</th>
+                                <th style="width:120px;">Kondisi</th>
+                                <th>Keterangan</th>
+                                <th style="width:44px;"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><input type="text" name="nama_item[]" class="form-control form-control-sm" placeholder="Nama item"></td>
+                                <td><input type="text" name="spesifikasi[]" class="form-control form-control-sm" placeholder="Merk / SN"></td>
+                                <td><input type="number" name="jumlah[]" min="1" value="1" class="form-control form-control-sm"></td>
+                                <td><input type="text" name="satuan[]" value="Unit" class="form-control form-control-sm"></td>
+                                <td>
+                                    <select name="kondisi[]" class="form-select form-select-sm">
+                                        <option value="Baik">Baik</option>
+                                        <option value="Normal">Normal</option>
+                                        <option value="Rusak Ringan">Rusak Ringan</option>
+                                        <option value="Rusak Berat">Rusak Berat</option>
+                                        <option value="Selesai">Selesai</option>
+                                    </select>
+                                </td>
+                                <td><input type="text" name="keterangan_item[]" class="form-control form-control-sm" placeholder="Catatan"></td>
+                                <td class="text-center">
+                                    <button type="button" class="btn btn-outline-danger btn-sm btn-hapus-baris"><i class="fa-solid fa-xmark"></i></button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer bg-light">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Batal</button>
+                <button type="submit" class="btn btn-primary btn-sm px-4"><i class="fa-solid fa-save me-1"></i> Simpan Berita Acara</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const modalEl = document.getElementById('modalBeritaAcara');
+    const form = modalEl.querySelector('form');
+    const modalTitle = modalEl.querySelector('.modal-title');
+    const submitBtn = modalEl.querySelector('button[type="submit"]');
+    const tbody = document.querySelector('#tblItemBA tbody');
+    const btnAdd = document.getElementById('btnTambahItemBA');
+    const createAction = "{{ url_for('berita_acara') }}";
+    const rowTemplate = tbody.querySelector('tr').cloneNode(true);
+
+    function resetRowInputs(tr, item = null) {
+        tr.querySelector('[name="nama_item[]"]').value = item ? item.nama_item : '';
+        tr.querySelector('[name="spesifikasi[]"]').value = item ? item.spesifikasi : '';
+        tr.querySelector('[name="jumlah[]"]').value = item ? item.jumlah : '1';
+        tr.querySelector('[name="satuan[]"]').value = item ? item.satuan : 'Unit';
+        tr.querySelector('[name="kondisi[]"]').value = item ? item.kondisi : 'Baik';
+        tr.querySelector('[name="keterangan_item[]"]').value = item ? item.keterangan : '';
+    }
+
+    if (btnAdd && tbody) {
+        btnAdd.addEventListener('click', () => {
+            const clone = rowTemplate.cloneNode(true);
+            resetRowInputs(clone);
+            tbody.appendChild(clone);
+        });
+        tbody.addEventListener('click', (e) => {
+            const btn = e.target.closest('.btn-hapus-baris');
+            if (btn && tbody.querySelectorAll('tr').length > 1) {
+                btn.closest('tr').remove();
+            }
+        });
+    }
+
+    // Reset modal to Create mode when "Buat Berita Acara" is clicked
+    document.querySelector('[data-bs-target="#modalBeritaAcara"]')?.addEventListener('click', () => {
+        form.action = createAction;
+        form.reset();
+        modalTitle.innerHTML = '<i class="fa-solid fa-file-contract me-2"></i>Buat Berita Acara Lapangan';
+        submitBtn.innerHTML = '<i class="fa-solid fa-save me-1"></i> Simpan Berita Acara';
+        tbody.innerHTML = '';
+        const emptyRow = rowTemplate.cloneNode(true);
+        resetRowInputs(emptyRow);
+        tbody.appendChild(emptyRow);
+    });
+
+    // Populate modal in Edit mode
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('.btn-edit-ba');
+        if (!btn) return;
+        const data = JSON.parse(btn.dataset.payload || '{}');
+        form.action = btn.dataset.url;
+        modalTitle.innerHTML = `<i class="fa-solid fa-pen-to-square me-2"></i>Edit Berita Acara (${data.nomor_ba})`;
+        submitBtn.innerHTML = '<i class="fa-solid fa-save me-1"></i> Simpan Perubahan';
+
+        Object.keys(data).forEach(k => {
+            if (k === 'items') return;
+            const el = form.querySelector(`[name="${k}"]`);
+            if (el) el.value = data[k] ?? '';
+        });
+
+        tbody.innerHTML = '';
+        const items = (data.items && data.items.length) ? data.items : [null];
+        items.forEach(it => {
+            const clone = rowTemplate.cloneNode(true);
+            resetRowInputs(clone, it);
+            tbody.appendChild(clone);
+        });
+
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    });
+});
+</script>
+{% endblock %}

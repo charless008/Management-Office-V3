@@ -1,0 +1,145 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h4 class="fw-bold mb-0"><i class="fa-solid fa-users-gear text-primary me-1"></i> Manajemen User</h4>
+    <div class="d-flex gap-2">
+        <a href="{{ url_for('export_excel', modul='users') }}" class="btn btn-success btn-sm px-3">
+            <i class="fa-solid fa-file-excel me-1"></i> Export Excel
+        </a>
+        <button type="button" class="btn btn-primary btn-sm px-3" data-bs-toggle="modal" data-bs-target="#modalAddUser">
+            <i class="fa-solid fa-user-plus me-1"></i> Tambah User
+        </button>
+    </div>
+</div>
+
+<div class="card p-3">
+    <div class="table-responsive">
+        <table class="table table-hover datatable align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Username</th>
+                    <th>Nama Lengkap</th>
+                    <th>Role</th>
+                    <th class="text-end">Aksi</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for u in items %}
+                <tr>
+                    <td class="fw-semibold">@{{ u.username }}</td>
+                    <td>{{ u.nama_lengkap }}</td>
+                    <td>
+                        <span class="badge rounded-pill {{ 'bg-danger' if u.role == 'superadmin' else 'bg-info text-dark' }}">
+                            {{ u.role }}
+                        </span>
+                    </td>
+                    <td class="text-end text-nowrap">
+                        <button type="button" class="btn btn-sm btn-outline-primary btn-edit-user"
+                                data-id="{{ u.id }}"
+                                data-username="{{ u.username }}"
+                                data-nama="{{ u.nama_lengkap }}"
+                                data-role="{{ u.role }}">
+                            <i class="fa-solid fa-pen"></i> Edit
+                        </button>
+                        {% if u.id != current_user.id %}
+                        <form method="POST" action="{{ url_for('delete_user', id=u.id) }}" class="d-inline"
+                              onsubmit="return confirm('Hapus user {{ u.username }} beserta riwayat transaksinya?')">
+                            <button type="submit" class="btn btn-sm btn-outline-danger">
+                                <i class="fa-solid fa-trash"></i> Hapus
+                            </button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="modal fade" id="modalEditUser" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="POST" id="formEditUser" class="modal-content border-0 rounded-4">
+      <div class="modal-header border-0 pb-1">
+        <h5 class="modal-title fw-bold" id="editUserTitle">Edit User</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <label class="small text-muted fw-semibold">Username</label>
+        <input type="text" name="username" id="editUserUsername" class="form-control mb-3" required>
+
+        <label class="small text-muted fw-semibold">Nama Lengkap</label>
+        <input type="text" name="nama_lengkap" id="editUserNama" class="form-control mb-3" required>
+
+        <label class="small text-muted fw-semibold">Role</label>
+        <select name="role" id="editUserRole" class="form-select mb-3">
+            <option value="karyawan">karyawan</option>
+            <option value="superadmin">superadmin</option>
+        </select>
+
+        <label class="small text-muted fw-semibold">Password Baru (kosongkan jika tidak diubah)</label>
+        <input type="password" name="password" id="editUserPassword" class="form-control" placeholder="Password baru">
+      </div>
+      <div class="modal-footer border-0 pt-0">
+        <button type="submit" class="btn btn-primary w-100 py-2">Simpan Perubahan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal fade" id="modalAddUser" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="POST" class="modal-content border-0 rounded-4">
+      <div class="modal-header border-0 pb-1">
+        <h5 class="modal-title fw-bold">Tambah User Baru</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <label class="small text-muted fw-semibold">Username</label>
+        <input type="text" name="username" class="form-control mb-3" required>
+
+        <label class="small text-muted fw-semibold">Nama Lengkap</label>
+        <input type="text" name="nama_lengkap" class="form-control mb-3" required>
+
+        <label class="small text-muted fw-semibold">Password</label>
+        <input type="password" name="password" class="form-control mb-3" required>
+
+        <label class="small text-muted fw-semibold">Role</label>
+        <select name="role" class="form-select">
+            <option value="karyawan">karyawan</option>
+            <option value="superadmin">superadmin</option>
+        </select>
+      </div>
+      <div class="modal-footer border-0 pt-0">
+        <button type="submit" class="btn btn-primary w-100 py-2">Simpan User</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const modalEl = document.getElementById('modalEditUser');
+    const modal = new bootstrap.Modal(modalEl);
+    const form = document.getElementById('formEditUser');
+    const titleEl = document.getElementById('editUserTitle');
+    const usernameEl = document.getElementById('editUserUsername');
+    const namaEl = document.getElementById('editUserNama');
+    const roleEl = document.getElementById('editUserRole');
+    const pwdEl = document.getElementById('editUserPassword');
+
+    document.addEventListener('click', function(e) {
+        const btn = e.target.closest('.btn-edit-user');
+        if (!btn) return;
+        const id = btn.dataset.id;
+        form.action = `/users/edit/${id}`;
+        titleEl.textContent = `Edit User: ${btn.dataset.username}`;
+        usernameEl.value = btn.dataset.username || '';
+        namaEl.value = btn.dataset.nama || '';
+        roleEl.value = btn.dataset.role || 'karyawan';
+        pwdEl.value = '';
+        modal.show();
+    });
+});
+</script>
+{% endblock %}

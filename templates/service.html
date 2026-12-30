@@ -1,0 +1,298 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h4 class="fw-bold mb-0"><i class="fa-solid fa-screwdriver-wrench text-primary me-1"></i> Barang Service Masuk & Keluar</h4>
+    <div class="d-flex gap-2">
+        <a href="{{ url_for('export_excel', modul='service', tgl_dari=tgl_dari, tgl_sampai=tgl_sampai) }}" class="btn btn-success btn-sm px-3">
+            <i class="fa-solid fa-file-excel me-1"></i> Export Excel
+        </a>
+        <button type="button" class="btn btn-primary btn-sm px-3" data-bs-toggle="modal" data-bs-target="#modalService">
+            <i class="fa-solid fa-plus me-1"></i> Catat Service Masuk
+        </button>
+    </div>
+</div>
+
+<div class="card p-3 mb-3">
+    <form method="GET" action="{{ url_for('service') }}" class="row g-2 align-items-end">
+        <div class="col-6 col-md-3">
+            <label class="form-label small fw-semibold text-muted mb-1">Dari Tanggal</label>
+            <input type="date" name="tgl_dari" value="{{ tgl_dari or '' }}" class="form-control form-control-sm">
+        </div>
+        <div class="col-6 col-md-3">
+            <label class="form-label small fw-semibold text-muted mb-1">Sampai Tanggal</label>
+            <input type="date" name="tgl_sampai" value="{{ tgl_sampai or '' }}" class="form-control form-control-sm">
+        </div>
+        <div class="col-12 col-md-auto d-flex gap-2">
+            <button type="submit" class="btn btn-primary btn-sm px-3"><i class="fa-solid fa-filter me-1"></i> Filter</button>
+            <a href="{{ url_for('service') }}" class="btn btn-light border btn-sm" title="Reset"><i class="fa-solid fa-rotate-left"></i></a>
+        </div>
+    </form>
+</div>
+
+<div class="card p-3">
+    <div class="table-responsive">
+        <table class="table table-hover datatable align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Foto Masuk</th>
+                    <th>Foto Keluar</th>
+                    <th>Nama Barang</th>
+                    <th>Keluhan</th>
+                    <th>Vendor/Pengirim</th>
+                    <th>Tgl Masuk</th>
+                    <th>Tgl Keluar</th>
+                    <th>Durasi di Kantor</th>
+                    <th>Status & Note Selesai</th>
+                    <th>Aksi</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in service_rows %}
+                {% set i = row.item %}
+                {% set d = row.durasi %}
+                <tr>
+                    <td class="text-center">
+                        {% if i.foto_masuk %}
+                            <img src="{{ url_for('static', filename='uploads/' + i.foto_masuk) }}" class="img-thumb" alt="Foto Masuk: {{ i.nama_barang }}" title="Klik untuk perbesar">
+                        {% else %}
+                            <span class="text-muted small">-</span>
+                        {% endif %}
+                    </td>
+                    <td class="text-center">
+                        {% if i.foto_keluar %}
+                            <img src="{{ url_for('static', filename='uploads/' + i.foto_keluar) }}" class="img-thumb" alt="Foto Keluar: {{ i.nama_barang }}" title="Klik untuk perbesar">
+                        {% else %}
+                            <span class="text-muted small">-</span>
+                        {% endif %}
+                    </td>
+                    <td class="fw-bold">{{ i.nama_barang }}</td>
+                    <td class="small">{{ i.keluhan }}</td>
+                    <td class="small">{{ i.nama_pengirim_atau_vendor }}</td>
+                    <td class="text-nowrap small">{{ i.tanggal_masuk.strftime('%Y-%m-%d %H:%M') if i.tanggal_masuk else '-' }}</td>
+                    <td class="text-nowrap small">{{ i.tanggal_keluar.strftime('%Y-%m-%d %H:%M') if i.tanggal_keluar else '-' }}</td>
+                    <td class="text-nowrap">
+                        <span class="badge rounded-pill bg-{{ 'secondary' if d.status_durasi == 'Berhenti' else 'info text-dark' }}">
+                            {{ d.teks }}
+                        </span>
+                    </td>
+                    <td>
+                        {% if i.status == 'Masuk' %}
+                            <span class="badge rounded-pill bg-warning text-dark">Masuk</span>
+                        {% else %}
+                            <span class="badge rounded-pill bg-success">Selesai / Keluar</span>
+                        {% endif %}
+                        {% if i.catatan_selesai %}
+                            <div class="small text-muted mt-1">{{ i.catatan_selesai }}</div>
+                        {% endif %}
+                    </td>
+                    <td class="text-nowrap">
+                        {% if i.status == 'Masuk' %}
+                        <button type="button" class="btn btn-sm btn-success btn-selesai-service"
+                                data-id="{{ i.id }}"
+                                data-nama="{{ i.nama_barang }}"
+                                data-keluar="{{ i.tanggal_keluar.strftime('%Y-%m-%d') if i.tanggal_keluar else today }}"
+                                data-catatan="{{ i.catatan_selesai or '' }}">
+                            Selesai
+                        </button>
+                        {% endif %}
+                        <button type="button" class="btn btn-sm btn-outline-primary btn-edit-service"
+                                data-id="{{ i.id }}"
+                                data-nama="{{ i.nama_barang }}"
+                                data-keluhan="{{ i.keluhan }}"
+                                data-vendor="{{ i.nama_pengirim_atau_vendor }}"
+                                data-status="{{ i.status }}"
+                                data-masuk="{{ i.tanggal_masuk.strftime('%Y-%m-%d') if i.tanggal_masuk else today }}"
+                                data-keluar="{{ i.tanggal_keluar.strftime('%Y-%m-%d') if i.tanggal_keluar else '' }}"
+                                data-catatan="{{ i.catatan_selesai or '' }}">
+                            Edit / Foto
+                        </button>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Single Reusable Modal Selesai Service -->
+<div class="modal fade" id="modalSelesaiService" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="POST" id="formSelesaiService" enctype="multipart/form-data" class="modal-content border-0 rounded-4">
+      <div class="modal-header border-0 pb-1">
+        <h5 class="modal-title fw-bold" id="selesaiServiceTitle">Selesaikan Service</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <label class="small text-muted fw-semibold">Tanggal Keluar / Selesai</label>
+        <input type="date" name="tanggal_keluar" id="selesaiServiceKeluar" class="form-control mb-3" value="{{ today }}" required>
+        <label class="small text-muted fw-semibold">Foto Barang Keluar (Opsional)</label>
+        <input type="file" name="foto_keluar" class="form-control mb-3" accept="image/*">
+        <label class="small text-muted fw-semibold">Note / Status Selesai</label>
+        <textarea name="catatan_selesai" id="selesaiServiceCatatan" class="form-control" rows="3" placeholder="Contoh: Ganti PSU selesai, sudah dites normal & diambil"></textarea>
+      </div>
+      <div class="modal-footer border-0 pt-0">
+        <button type="submit" class="btn btn-success w-100 py-2">Tandai Selesai & Hentikan Durasi</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal fade" id="modalEditService" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="POST" id="formEditService" enctype="multipart/form-data" class="modal-content border-0 rounded-4">
+      <div class="modal-header border-0 pb-1">
+        <h5 class="modal-title fw-bold" id="editServiceTitle">Edit Tanggal, Note & Foto</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <label class="small text-muted fw-semibold">Nama Barang</label>
+        <input type="text" name="nama_barang" id="editServiceNama" class="form-control mb-3" required>
+
+        <label class="small text-muted fw-semibold">Keluhan / Kerusakan</label>
+        <textarea name="keluhan" id="editServiceKeluhan" class="form-control mb-3" rows="2" required></textarea>
+
+        <label class="small text-muted fw-semibold">Nama Pengirim / Vendor Service</label>
+        <input type="text" name="vendor" id="editServiceVendor" class="form-control mb-3" required>
+
+        <label class="small text-muted fw-semibold">Status Barang</label>
+        <select name="status" id="editServiceStatus" class="form-select mb-3">
+            <option value="Masuk">Masuk (Durasi Berjalan)</option>
+            <option value="Selesai / Keluar">Selesai / Keluar (Durasi Berhenti)</option>
+        </select>
+
+        <label class="small text-muted fw-semibold">Tanggal Masuk</label>
+        <input type="date" name="tanggal_masuk" id="editServiceMasuk" class="form-control mb-3" required>
+
+        <div class="d-flex justify-content-between align-items-center mb-1">
+            <label class="small text-muted fw-semibold mb-0">Tanggal Keluar (kosongkan jika masih proses)</label>
+            <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" id="btnClearKeluar">Kosongkan</button>
+        </div>
+        <input type="date" name="tanggal_keluar" id="editServiceKeluar" class="form-control mb-3">
+
+        <label class="small text-muted fw-semibold">Note / Status Selesai</label>
+        <textarea name="catatan_selesai" id="editServiceCatatan" class="form-control mb-3" rows="3" placeholder="Catatan hasil service..."></textarea>
+
+        <div class="row g-2">
+            <div class="col-6">
+                <label class="small text-muted fw-semibold">Tambah / Ganti Foto Masuk</label>
+                <input type="file" name="foto_masuk" class="form-control form-control-sm" accept="image/*">
+            </div>
+            <div class="col-6">
+                <label class="small text-muted fw-semibold">Tambah / Ganti Foto Keluar</label>
+                <input type="file" name="foto_keluar" class="form-control form-control-sm" accept="image/*">
+            </div>
+        </div>
+        <div class="form-text small">Kosongkan jika tidak ingin mengganti foto yang sudah ada.</div>
+      </div>
+      <div class="modal-footer border-0 pt-0">
+        <button type="submit" class="btn btn-primary w-100 py-2">Simpan Perubahan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal fade" id="modalService" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <form method="POST" enctype="multipart/form-data" class="modal-content border-0 rounded-4">
+      <div class="modal-header border-0 pb-1">
+        <h5 class="modal-title fw-bold">Catat Barang Service</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <label class="small text-muted fw-semibold">Nama Barang</label>
+        <input type="text" name="nama_barang" class="form-control mb-3" placeholder="Nama Barang" required>
+
+        <label class="small text-muted fw-semibold">Keluhan / Kerusakan</label>
+        <textarea name="keluhan" class="form-control mb-3" rows="2" placeholder="Keluhan / Kerusakan" required></textarea>
+
+        <label class="small text-muted fw-semibold">Nama Pengirim / Vendor Service</label>
+        <input type="text" name="vendor" class="form-control mb-3" placeholder="Nama Pengirim / Vendor Service" required>
+
+        <div class="row g-2 mb-3">
+            <div class="col-6">
+                <label class="small text-muted fw-semibold">Tanggal Masuk</label>
+                <input type="date" name="tanggal_masuk" class="form-control" value="{{ today }}" required>
+            </div>
+            <div class="col-6">
+                <label class="small text-muted fw-semibold">Tanggal Keluar (Opsional)</label>
+                <input type="date" name="tanggal_keluar" class="form-control">
+            </div>
+        </div>
+
+        <label class="small text-muted fw-semibold">Note / Status Selesai (Opsional)</label>
+        <textarea name="catatan_selesai" class="form-control mb-3" rows="2" placeholder="Diisi jika barang sudah selesai saat input"></textarea>
+
+        <div class="row g-2">
+            <div class="col-6">
+                <label class="small text-muted fw-semibold">Foto Barang Masuk</label>
+                <input type="file" name="foto_masuk" class="form-control form-control-sm" accept="image/*">
+            </div>
+            <div class="col-6">
+                <label class="small text-muted fw-semibold">Foto Keluar (Opsional)</label>
+                <input type="file" name="foto_keluar" class="form-control form-control-sm" accept="image/*">
+            </div>
+        </div>
+      </div>
+      <div class="modal-footer border-0 pt-0">
+        <button type="submit" class="btn btn-primary w-100 py-2">Simpan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const selesaiModalEl = document.getElementById('modalSelesaiService');
+    const selesaiModal = bootstrap.Modal.getOrCreateInstance(selesaiModalEl);
+    const selesaiForm = document.getElementById('formSelesaiService');
+    const selesaiTitle = document.getElementById('selesaiServiceTitle');
+    const selesaiKeluar = document.getElementById('selesaiServiceKeluar');
+    const selesaiCatatan = document.getElementById('selesaiServiceCatatan');
+
+    const modalEl = document.getElementById('modalEditService');
+    const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+    const form = document.getElementById('formEditService');
+    const titleEl = document.getElementById('editServiceTitle');
+    const namaEl = document.getElementById('editServiceNama');
+    const keluhanEl = document.getElementById('editServiceKeluhan');
+    const vendorEl = document.getElementById('editServiceVendor');
+    const statusEl = document.getElementById('editServiceStatus');
+    const masukEl = document.getElementById('editServiceMasuk');
+    const keluarEl = document.getElementById('editServiceKeluar');
+    const catatanEl = document.getElementById('editServiceCatatan');
+    const btnClearKeluar = document.getElementById('btnClearKeluar');
+
+    document.addEventListener('click', function(e) {
+        const btnSelesai = e.target.closest('.btn-selesai-service');
+        if (btnSelesai) {
+            const id = btnSelesai.dataset.id;
+            selesaiForm.action = `/service/selesai/${id}`;
+            selesaiTitle.textContent = `Selesaikan Service: ${btnSelesai.dataset.nama}`;
+            selesaiKeluar.value = btnSelesai.dataset.keluar || '{{ today }}';
+            selesaiCatatan.value = btnSelesai.dataset.catatan || '';
+            selesaiModal.show();
+            return;
+        }
+
+        const btnEdit = e.target.closest('.btn-edit-service');
+        if (!btnEdit) return;
+        const id = btnEdit.dataset.id;
+        form.action = `/service/edit-tanggal/${id}`;
+        titleEl.textContent = `Edit Service: ${btnEdit.dataset.nama}`;
+        namaEl.value = btnEdit.dataset.nama || '';
+        keluhanEl.value = btnEdit.dataset.keluhan || '';
+        vendorEl.value = btnEdit.dataset.vendor || '';
+        statusEl.value = btnEdit.dataset.status || 'Masuk';
+        masukEl.value = btnEdit.dataset.masuk || '';
+        keluarEl.value = btnEdit.dataset.keluar || '';
+        catatanEl.value = btnEdit.dataset.catatan || '';
+        modal.show();
+    });
+
+    btnClearKeluar.addEventListener('click', function() {
+        keluarEl.value = '';
+        statusEl.value = 'Masuk';
+    });
+});
+</script>
+{% endblock %}

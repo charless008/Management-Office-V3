@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cetak A4 — {{ data.judul_tanda_terima }}</title>
+    <style>
+        @page { size: A4 portrait; margin: 10mm; }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            background: #e2e8f0;
+            font-family: 'Segoe UI', Arial, sans-serif;
+            color: #0f172a;
+        }
+        .toolbar {
+            width: 210mm;
+            margin: 12px auto;
+            display: flex;
+            justify-content: flex-end;
+            gap: 8px;
+        }
+        .btn {
+            border: none;
+            border-radius: 8px;
+            padding: 9px 14px;
+            font-weight: 600;
+            cursor: pointer;
+            text-decoration: none;
+            font-size: 14px;
+        }
+        .btn-print { background: #2563eb; color: #fff; }
+        .btn-back { background: #fff; color: #0f172a; border: 1px solid #cbd5e1; }
+        .sheet {
+            width: 210mm;
+            min-height: 297mm;
+            margin: 0 auto 20px;
+            background: #fff;
+            padding: 8mm;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            box-shadow: 0 10px 30px rgba(15, 23, 42, .12);
+        }
+        .slip-box {
+            border: 2px solid #0f172a;
+            border-radius: 6px;
+            padding: 12px 16px;
+            height: 130mm;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            overflow: hidden;
+        }
+        .slip-header {
+            border-bottom: 1.5px solid #0f172a;
+            padding-bottom: 6px;
+            margin-bottom: 8px;
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 12px;
+        }
+        .slip-title {
+            margin: 0;
+            font-size: 15.5px;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: .4px;
+        }
+        .slip-meta-line {
+            font-size: 12.5px;
+            margin-bottom: 8px;
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+        }
+        table.items-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 12px;
+        }
+        table.items-table th,
+        table.items-table td {
+            border: 1px solid #0f172a;
+            padding: 5px 8px;
+            vertical-align: top;
+        }
+        table.items-table th {
+            background: #f1f5f9;
+            font-weight: 700;
+            text-align: left;
+        }
+        table.items-table th.center,
+        table.items-table td.center {
+            text-align: center;
+            width: 78px;
+        }
+        table.items-table th.no,
+        table.items-table td.no {
+            text-align: center;
+            width: 42px;
+        }
+        .ttd-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 28px;
+            margin-top: 10px;
+            font-size: 12.5px;
+            text-align: center;
+        }
+        .ttd-space { height: 50px; }
+        .cut-line {
+            border-top: 1.5px dashed #334155;
+            margin: 6mm 0;
+            text-align: center;
+            position: relative;
+            font-size: 11px;
+            color: #334155;
+        }
+        .cut-line span {
+            background: #fff;
+            padding: 0 8px;
+            position: relative;
+            top: -9px;
+        }
+        @media print {
+            body { background: #fff; }
+            .toolbar { display: none; }
+            .sheet { margin: 0; padding: 0; box-shadow: none; width: auto; min-height: auto; }
+        }
+    </style>
+</head>
+<body>
+    <div class="toolbar">
+        <a href="{{ url_for('tanda_terima') }}" class="btn btn-back">Kembali</a>
+        <button type="button" class="btn btn-print" onclick="window.print()">Cetak A4</button>
+    </div>
+
+    <div class="sheet">
+        <div class="slip-box">
+            <div>
+                <div class="slip-header">
+                    <h1 class="slip-title">{{ data.judul_tanda_terima }}</h1>
+                    <span style="font-size:11.5px; font-weight:700;">SALINAN 1</span>
+                </div>
+                <div class="slip-meta-line">
+                    <div><strong>Kota &amp; Tanggal:</strong> {{ data.kota }}, {{ data.tanggal_barang }}</div>
+                </div>
+                <table class="items-table">
+                    <thead>
+                        <tr>
+                            <th class="no">No</th>
+                            <th>Nama Barang</th>
+                            <th class="center">Jumlah</th>
+                            <th>Keterangan Barang</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for b in daftar_barang %}
+                        <tr>
+                            <td class="no">{{ loop.index }}</td>
+                            <td><strong>{{ b.nama_barang }}</strong></td>
+                            <td class="center">{{ b.jumlah_barang }}</td>
+                            <td>{{ b.keterangan_barang }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="ttd-grid">
+                <div>
+                    <div>Pengirim</div>
+                    <div class="ttd-space"></div>
+                    <div>( ______________________ )</div>
+                </div>
+                <div>
+                    <div>Penerima</div>
+                    <div class="ttd-space"></div>
+                    <div>( ______________________ )</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="cut-line"><span>&#9986; Gunting di garis putus-putus</span></div>
+
+        <div class="slip-box">
+            <div>
+                <div class="slip-header">
+                    <h1 class="slip-title">{{ data.judul_tanda_terima }}</h1>
+                    <span style="font-size:11.5px; font-weight:700;">SALINAN 2</span>
+                </div>
+                <div class="slip-meta-line">
+                    <div><strong>Kota &amp; Tanggal:</strong> {{ data.kota }}, {{ data.tanggal_barang }}</div>
+                </div>
+                <table class="items-table">
+                    <thead>
+                        <tr>
+                            <th class="no">No</th>
+                            <th>Nama Barang</th>
+                            <th class="center">Jumlah</th>
+                            <th>Keterangan Barang</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for b in daftar_barang %}
+                        <tr>
+                            <td class="no">{{ loop.index }}</td>
+                            <td><strong>{{ b.nama_barang }}</strong></td>
+                            <td class="center">{{ b.jumlah_barang }}</td>
+                            <td>{{ b.keterangan_barang }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="ttd-grid">
+                <div>
+                    <div>Pengirim</div>
+                    <div class="ttd-space"></div>
+                    <div>( ______________________ )</div>
+                </div>
+                <div>
+                    <div>Penerima</div>
+                    <div class="ttd-space"></div>
+                    <div>( ______________________ )</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

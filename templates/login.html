@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login — PT. SIAP Management</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/siap_logo.png') }}">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <style>
+        body {
+            min-height: 100vh;
+            font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
+            background: radial-gradient(circle at 15% 20%, #3b82f6 0%, transparent 40%),
+                        radial-gradient(circle at 85% 80%, #6366f1 0%, transparent 45%),
+                        linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+            display: flex; align-items: center; justify-content: center; padding: 20px;
+        }
+        .login-card {
+            width: 100%; max-width: 430px;
+            background: rgba(255,255,255,.96);
+            backdrop-filter: blur(16px);
+            border-radius: 24px; border: 1px solid rgba(255,255,255,.4);
+            box-shadow: 0 24px 60px rgba(2,6,23,.38);
+        }
+        .brand-badge {
+            width: 54px; height: 54px; border-radius: 16px; margin: 0 auto 14px;
+            background: linear-gradient(135deg, #2563eb, #4f46e5);
+            color: #fff; display: grid; place-items: center; font-size: 1.4rem;
+            box-shadow: 0 12px 24px rgba(37,99,235,.32);
+        }
+        .form-control { border-radius: 12px; padding: 11px 14px; }
+        .btn-login {
+            border-radius: 12px; padding: 11px; font-weight: 700;
+            background: linear-gradient(135deg, #2563eb, #4f46e5); border: none;
+        }
+    </style>
+</head>
+<body>
+<div class="card login-card p-4 p-md-5">
+    <div class="text-center mb-3">
+        <img src="{{ url_for('static', filename='img/siap_logo.png') }}" alt="Logo PT. SIAP"
+             style="max-width:190px; max-height:95px; width:auto; height:auto; object-fit:contain;">
+    </div>
+    <h3 class="text-center fw-extrabold mb-1">PT. SIAP Management</h3>
+    <p class="text-center text-muted small mb-4">Masuk ke sistem manajemen kantor</p>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% for category, message in messages %}
+            <div class="alert alert-{{ category }} py-2 small rounded-3">{{ message }}</div>
+        {% endfor %}
+    {% endwith %}
+
+    <form method="POST">
+        <div class="mb-3">
+            <label class="form-label small fw-semibold">Username</label>
+            <input type="text" name="username" class="form-control" required autofocus placeholder="Masukkan username">
+        </div>
+        <div class="mb-4">
+            <label class="form-label small fw-semibold">Password</label>
+            <div class="input-group">
+                <input type="password" name="password" id="pwdInput" class="form-control" required placeholder="Masukkan password">
+                <button class="btn btn-outline-secondary" type="button" id="togglePwd" aria-label="Lihat password">
+                    <i class="fa-regular fa-eye"></i>
+                </button>
+            </div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-login w-100">Masuk Sistem</button>
+    </form>
+</div>
+<script>
+    const btn = document.getElementById('togglePwd');
+    const inp = document.getElementById('pwdInput');
+    btn.addEventListener('click', () => {
+        const isPwd = inp.type === 'password';
+        inp.type = isPwd ? 'text' : 'password';
+        btn.innerHTML = isPwd ? '<i class="fa-regular fa-eye-slash"></i>' : '<i class="fa-regular fa-eye"></i>';
+    });
+</script>
+</body>
+</html>
