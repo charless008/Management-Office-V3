@@ -178,7 +178,6 @@
             .sidebar.open { transform: translateX(0); }
             .content-wrap { padding: 16px; }
         }
-        /* Theme: Abu (Gray) */
         body[data-theme="gray"] {
             --bg-app: #cbd5e1;
             --surface: #e2e8f0;
@@ -196,7 +195,6 @@
             background: #eef2f6;
             border-color: #94a3b8;
         }
-        /* Theme: Gelap (Dark) */
         body[data-theme="dark"] {
             --bg-app: #0b1120;
             --surface: #1e293b;
@@ -321,7 +319,6 @@
             color: #fff;
             border-color: var(--brand);
         }
-        /* Modern Interactive Sidebar Enhancements */
         .sidebar {
             transition: width .25s cubic-bezier(.22,1,.36,1), transform .28s cubic-bezier(.22,1,.36,1);
         }
@@ -484,7 +481,7 @@
         {% set grp_utama = ep in ['dashboard', 'absensi', 'agenda'] %}
         {% set grp_ops = ep in ['inventory', 'gudang', 'request_barang', 'service'] %}
         {% set grp_dok = ep in ['tanda_terima', 'berita_acara', 'cetak_berita_acara', 'tiket_pekerjaan'] %}
-        {% set grp_akun = ep in ['ganti_password', 'users', 'log_aktivitas'] %}
+        {% set grp_akun = ep in ['ganti_password', 'users', 'log_aktivitas', 'backup_database'] %}
 
         <button type="button" class="sidebar-group-btn {{ '' if grp_utama else 'collapsed' }}"
                 data-bs-toggle="collapse" data-bs-target="#grpUtama" aria-expanded="{{ 'true' if grp_utama else 'false' }}">
@@ -560,6 +557,12 @@
             </a>
             <a href="{{ url_for('log_aktivitas') }}" class="nav-link-item {{ 'active' if ep == 'log_aktivitas' else '' }}" title="Log Aktivitas">
                 <i class="fa-solid fa-clock-rotate-left"></i> <span class="nav-text">Log Aktivitas</span>
+            </a>
+            <a href="{{ url_for('backup_database') }}"
+               class="nav-link-item {{ 'active' if ep == 'backup_database' else '' }}"
+               title="Backup Database"
+               onclick="return confirm('Unduh backup seluruh database dan file upload sekarang?');">
+                <i class="fa-solid fa-database text-success"></i> <span class="nav-text">Backup Database</span>
             </a>
             {% endif %}
         </div>
@@ -890,7 +893,6 @@
             lbModal.show();
         });
 
-        // Theme Switcher (Putih / Abu / Gelap)
         const themeBtns = document.querySelectorAll('[data-set-theme]');
         function applyTheme(mode) {
             const valid = ['light', 'gray', 'dark'].includes(mode) ? mode : 'light';
@@ -905,7 +907,6 @@
             btn.addEventListener('click', () => applyTheme(btn.dataset.setTheme));
         });
 
-        // Collapsible Sidebar (Desktop)
         const btnCollapse = document.getElementById('btnCollapseSidebar');
         if (localStorage.getItem('siap_sidebar_collapsed') === '1') {
             document.body.classList.add('sidebar-collapsed');

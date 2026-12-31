@@ -30,7 +30,7 @@
                     <i class="fa-solid fa-location-crosshairs me-1"></i> Deteksi GPS (Opsional)
                 </button>
                 <span class="badge rounded-pill bg-secondary" id="gpsStatusBadge">GPS Opsional</span>
-                <span class="small text-muted" id="gpsDetailText">Absen tetap bisa dilakukan tanpa GPS · Radius {{ (office_radius_m or 250)|int }} m</span>
+                <span class="small text-muted" id="gpsDetailText">Absen tetap bisa dilakukan tanpa GPS.</span>
             </div>
             <div class="d-flex flex-wrap gap-2">
                 <form method="POST" id="formAbsenMasuk">
@@ -86,7 +86,6 @@
                 <option value="Sakit" {% if filter_status == 'Sakit' %}selected{% endif %}>Izin Sakit</option>
                 <option value="Cuti" {% if filter_status == 'Cuti' %}selected{% endif %}>Izin Cuti</option>
                 <option value="Tanpa GPS" {% if filter_status == 'Tanpa GPS' %}selected{% endif %}>Tanpa GPS</option>
-                <option value="Luar Radius" {% if filter_status == 'Luar Radius' %}selected{% endif %}>Luar Radius</option>
             </select>
         </div>
         <div class="col-md-2">
@@ -115,7 +114,6 @@
                     <th class="text-center">Izin Sakit</th>
                     <th class="text-center">Izin Cuti</th>
                     <th class="text-center">Tanpa GPS</th>
-                    <th class="text-center">Luar Radius</th>
                     <th style="min-width: 180px;">% Kehadiran</th>
                 </tr>
             </thead>
@@ -127,7 +125,6 @@
                     <td class="text-center"><span class="badge rounded-pill bg-warning text-dark">{{ r.izin_sakit }}</span></td>
                     <td class="text-center"><span class="badge rounded-pill bg-info text-dark">{{ r.izin_cuti }}</span></td>
                     <td class="text-center"><span class="badge rounded-pill bg-secondary">{{ r.tanpa_gps }}</span></td>
-                    <td class="text-center"><span class="badge rounded-pill bg-{{ 'danger' if r.luar_radius > 0 else 'success' }}">{{ r.luar_radius }}</span></td>
                     <td>
                         <div class="d-flex align-items-center gap-2">
                             <div class="progress flex-grow-1 rounded-pill" style="height: 10px;">
@@ -139,7 +136,7 @@
                     </td>
                 </tr>
                 {% else %}
-                <tr><td colspan="7" class="text-center text-muted py-3">Belum ada data absensi</td></tr>
+                <tr><td colspan="6" class="text-center text-muted py-3">Belum ada data absensi</td></tr>
                 {% endfor %}
             </tbody>
         </table>
@@ -185,7 +182,7 @@
                 <tbody>
                 {% for i in user_group.records %}
                 {% set pct = persen_map.get(i.user_id, 0) %}
-                {% set st = i.status or 'Hadir' %}
+                {% set st = normalisasi_status_absensi(i.status) %}
                 <tr>
                     <td class="text-nowrap">{{ i.tanggal }}</td>
                     <td class="text-success fw-bold">{{ i.jam_masuk or '-' }}</td>
@@ -193,13 +190,13 @@
                     <td class="text-nowrap fw-semibold">{{ durasi_kerja_map.get(i.id, '-') }}</td>
                     <td class="small">
                         {% if i.lat_masuk is not none and i.lng_masuk is not none %}
-                            <div>{{ i.jarak_masuk_m if i.jarak_masuk_m is not none else '-' }} m · <a href="https://maps.google.com/?q={{ i.lat_masuk }},{{ i.lng_masuk }}" target="_blank">Maps</a></div>
+                            <div><a href="https://maps.google.com/?q={{ i.lat_masuk }},{{ i.lng_masuk }}" target="_blank">Maps</a></div>
                             <div class="text-muted text-truncate" style="max-width:180px;">{{ i.alamat_masuk or (i.lat_masuk ~ ', ' ~ i.lng_masuk) }}</div>
                         {% else %}-{% endif %}
                     </td>
                     <td class="small">
                         {% if i.lat_pulang is not none and i.lng_pulang is not none %}
-                            <div>{{ i.jarak_pulang_m if i.jarak_pulang_m is not none else '-' }} m · <a href="https://maps.google.com/?q={{ i.lat_pulang }},{{ i.lng_pulang }}" target="_blank">Maps</a></div>
+                            <div><a href="https://maps.google.com/?q={{ i.lat_pulang }},{{ i.lng_pulang }}" target="_blank">Maps</a></div>
                             <div class="text-muted text-truncate" style="max-width:180px;">{{ i.alamat_pulang or (i.lat_pulang ~ ', ' ~ i.lng_pulang) }}</div>
                         {% else %}-{% endif %}
                     </td>
@@ -208,8 +205,6 @@
                             <span class="badge rounded-pill bg-warning text-dark px-3">{{ st }}</span>
                         {% elif 'Cuti' in st %}
                             <span class="badge rounded-pill bg-info text-dark px-3">{{ st }}</span>
-                        {% elif 'Luar Radius' in st %}
-                            <span class="badge rounded-pill bg-danger px-3">{{ st }}</span>
                         {% elif 'Tanpa GPS' in st %}
                             <span class="badge rounded-pill bg-secondary px-3">{{ st }}</span>
                         {% else %}
@@ -306,11 +301,8 @@ document.addEventListener('DOMContentLoaded', function() {
 
     const officeLat = Number('{{ office_lat if office_lat is defined else -6.9175 }}');
     const officeLng = Number('{{ office_lng if office_lng is defined else 107.6191 }}');
-    const officeRadius = Number('{{ office_radius_m if office_radius_m is defined else 250 }}');
-
     const mapAbsen = L.map('mapAbsen').setView([officeLat, officeLng], 15);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(mapAbsen);
-    L.circle([officeLat, officeLng], { radius: officeRadius, color: '#2563eb', fillOpacity: 0.12 }).addTo(mapAbsen);
     L.marker([officeLat, officeLng]).addTo(mapAbsen).bindPopup('Titik Kantor');
 
     let userMarker = null;
@@ -357,11 +349,9 @@ document.addEventListener('DOMContentLoaded', function() {
             userMarker = L.circleMarker([lat, lng], { radius: 8, color: '#16a34a', fillColor: '#22c55e', fillOpacity: 0.9 }).addTo(mapAbsen);
             mapAbsen.setView([lat, lng], 16);
 
-            const dist = Math.round(mapAbsen.distance([lat, lng], [officeLat, officeLng]));
-            const inside = dist <= officeRadius;
-            badgeEl.className = 'badge rounded-pill bg-' + (inside ? 'success' : 'danger');
-            badgeEl.textContent = inside ? 'Dalam Radius Kantor' : 'Di Luar Radius Kantor';
-            detailEl.textContent = `Jarak: ${dist} m · Akurasi ±${acc} m`;
+            badgeEl.className = 'badge rounded-pill bg-success';
+            badgeEl.textContent = 'GPS Terdeteksi';
+            detailEl.textContent = `Lokasi terekam · Akurasi ±${acc} m`;
 
             setCoords(lat, lng, acc, '');
             const addr = await reverseGeocode(lat, lng);
@@ -387,12 +377,11 @@ document.addEventListener('DOMContentLoaded', function() {
         }
         const mapAdmin = L.map('mapAdminReport').setView([officeLat, officeLng], 13);
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(mapAdmin);
-        L.circle([officeLat, officeLng], { radius: officeRadius, color: '#2563eb', fillOpacity: 0.1 }).addTo(mapAdmin);
         const bounds = [[officeLat, officeLng]];
         gpsPoints.forEach(p => {
             if (typeof p.lat !== 'number' || typeof p.lng !== 'number') return;
             const m = L.marker([p.lat, p.lng]).addTo(mapAdmin);
-            m.bindPopup(`<b>${p.nama || '-'}</b> (${p.tipe || '-'} ${p.jam || ''})<br>${p.tanggal || ''} · ${p.jarak ?? '-'} m<br><small>${p.alamat || '-'}</small>`);
+            m.bindPopup(`<b>${p.nama || '-'}</b> (${p.tipe || '-'} ${p.jam || ''})<br>${p.tanggal || ''}<br><small>${p.alamat || '-'}</small>`);
             bounds.push([p.lat, p.lng]);
         });
         if (bounds.length > 1) mapAdmin.fitBounds(bounds, { padding: [30, 30] });

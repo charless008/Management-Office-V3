@@ -1,12 +1,14 @@
 import io
 import json
-import math
 import os
+import sqlite3
+import tempfile
+import zipfile
 from datetime import datetime
 from functools import wraps
 
 import pandas as pd
-from flask import Flask, flash, jsonify, redirect, render_template, request, send_file, url_for
+from flask import Flask, flash, jsonify, redirect, render_template, request, send_file, url_for, abort, session
 from flask_login import LoginManager, UserMixin, current_user, login_required, login_user, logout_user
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import or_, text
@@ -37,7 +39,6 @@ def handle_unauthorized():
 
 OFFICE_LAT = float(os.environ.get('OFFICE_LAT', '-6.9175'))
 OFFICE_LNG = float(os.environ.get('OFFICE_LNG', '107.6191'))
-OFFICE_RADIUS_M = float(os.environ.get('OFFICE_RADIUS_M', '250'))
 GUDANG_LOW_STOCK_THRESHOLD = int(os.environ.get('GUDANG_LOW_STOCK_THRESHOLD', '5'))
 SERVICE_OVERDUE_DAYS = int(os.environ.get('SERVICE_OVERDUE_DAYS', '7'))
 MONITOR_EMPLOYEE_ACCESS_KEY = 'monitor_employee_access'
@@ -108,12 +109,10 @@ class Absensi(db.Model):
     lng_masuk = db.Column(db.Float, nullable=True)
     akurasi_masuk = db.Column(db.Float, nullable=True)
     alamat_masuk = db.Column(db.String(255), nullable=True)
-    jarak_masuk_m = db.Column(db.Float, nullable=True)
     lat_pulang = db.Column(db.Float, nullable=True)
     lng_pulang = db.Column(db.Float, nullable=True)
     akurasi_pulang = db.Column(db.Float, nullable=True)
     alamat_pulang = db.Column(db.String(255), nullable=True)
-    jarak_pulang_m = db.Column(db.Float, nullable=True)
     user = db.relationship('User', backref='absensis')
 
 
@@ -363,6 +362,27 @@ def admin_required(f):
     return decorated_function
 
 
+def _resolve_sqlite_db_path(base_dir):
+    candidates = [
+        os.path.join(base_dir, 'instance', 'database.db'),
+        os.path.join(base_dir, 'database.db'),
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _snapshot_sqlite(src_db_path, dst_db_path):
+    src = sqlite3.connect(src_db_path)
+    dst = sqlite3.connect(dst_db_path)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+
+
 def monitor_employee_access_enabled():
     setting = AppSetting.query.filter_by(key=MONITOR_EMPLOYEE_ACCESS_KEY).first()
     return setting is not None and setting.value == '1'
@@ -432,15 +452,8 @@ def parse_float_coord(raw):
         return None
 
 
-def hitung_jarak_meter(lat1, lng1, lat2, lng2):
-    if None in (lat1, lng1, lat2, lng2):
-        return None
-    r = 6371000.0
-    p1, p2 = math.radians(lat1), math.radians(lat2)
-    dp = math.radians(lat2 - lat1)
-    dl = math.radians(lng2 - lng1)
-    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
-    return round(2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a)), 1)
+def normalisasi_status_absensi(status):
+    return (status or 'Hadir').strip().replace(' (Luar Radius)', '')
 
 
 def hitung_durasi_service(srv):
@@ -501,11 +514,10 @@ def hitung_report_absensi(records, periode_hari=None):
                 'gps_masuk_ok': 0,
                 'gps_pulang_ok': 0,
                 'tanpa_gps': 0,
-                'luar_radius': 0,
                 'tanggal_hadir_unik': set(),
             }
         entry = per_user[uid]
-        status_val = (r.status or '').strip()
+        status_val = normalisasi_status_absensi(r.status)
         status_low = status_val.lower()
 
         entry['total_record'] += 1
@@ -533,11 +545,6 @@ def hitung_report_absensi(records, periode_hari=None):
             if (r.lat_masuk is None or r.lng_masuk is None) and (r.lat_pulang is None or r.lng_pulang is None):
                 entry['tanpa_gps'] += 1
 
-        if (r.jarak_masuk_m is not None and r.jarak_masuk_m > OFFICE_RADIUS_M) or (
-            r.jarak_pulang_m is not None and r.jarak_pulang_m > OFFICE_RADIUS_M
-        ):
-            entry['luar_radius'] += 1
-
     reports = []
     for entry in per_user.values():
         hari_hadir = len(entry['tanggal_hadir_unik'])
@@ -557,7 +564,6 @@ def hitung_report_absensi(records, periode_hari=None):
             'gps_masuk_ok': entry['gps_masuk_ok'],
             'gps_pulang_ok': entry['gps_pulang_ok'],
             'tanpa_gps': entry['tanpa_gps'],
-            'luar_radius': entry['luar_radius'],
             'pembagi_hari': pembagi,
             'persentase': persen,
         })
@@ -740,12 +746,10 @@ def ensure_absensi_gps_columns():
         'lng_masuk': 'REAL',
         'akurasi_masuk': 'REAL',
         'alamat_masuk': 'VARCHAR(255)',
-        'jarak_masuk_m': 'REAL',
         'lat_pulang': 'REAL',
         'lng_pulang': 'REAL',
         'akurasi_pulang': 'REAL',
         'alamat_pulang': 'VARCHAR(255)',
-        'jarak_pulang_m': 'REAL',
     }
     changed = False
     for col, col_type in migrations.items():
@@ -1022,10 +1026,9 @@ def api_mobile_module(module):
                 record.id,
                 f'{record.user.nama_lengkap} · {record.tanggal}',
                 f'Masuk {record.jam_masuk or "-"} · Pulang {record.jam_pulang or "-"}',
-                record.status,
+                normalisasi_status_absensi(record.status),
                 tanggal=record.tanggal,
                 keterangan=record.keterangan_izin or '',
-                jarak_masuk=record.jarak_masuk_m,
                 alamat_masuk=record.alamat_masuk or '',
             ))
     elif module == 'agenda':
@@ -1248,7 +1251,6 @@ def dashboard():
         admin_alerts = hitung_admin_alerts()
         total_request_pending = len(admin_alerts['request_baru'])
 
-        # Tren absensi 7 hari terakhir
         chart_absen_labels = []
         chart_absen_hadir = []
         chart_absen_izin = []
@@ -1261,11 +1263,9 @@ def dashboard():
             chart_absen_hadir.append(hadir_cnt)
             chart_absen_izin.append(izin_cnt)
 
-        # Ringkasan gudang masuk vs keluar
         gudang_masuk = db.session.query(db.func.coalesce(db.func.sum(TransaksiGudang.jumlah), 0)).filter_by(jenis='Masuk').scalar() or 0
         gudang_keluar = db.session.query(db.func.coalesce(db.func.sum(TransaksiGudang.jumlah), 0)).filter_by(jenis='Keluar').scalar() or 0
 
-        # Distribusi log aktivitas per modul
         log_modul_rows = (
             db.session.query(ActivityLog.modul, db.func.count(ActivityLog.id))
             .group_by(ActivityLog.modul)
@@ -1648,14 +1648,13 @@ def absensi():
         lng = parse_float_coord(request.form.get('lng'))
         akurasi = parse_float_coord(request.form.get('akurasi'))
         alamat = (request.form.get('alamat') or '').strip() or None
-        jarak = hitung_jarak_meter(lat, lng, OFFICE_LAT, OFFICE_LNG) if (lat is not None and lng is not None) else None
 
         if lat is None or lng is None:
             status_lokasi = 'Hadir (Tanpa GPS)'
             info_gps = 'Tanpa GPS'
         else:
-            status_lokasi = 'Hadir' if (jarak is None or jarak <= OFFICE_RADIUS_M) else 'Hadir (Luar Radius)'
-            info_gps = f'Jarak: {jarak} m'
+            status_lokasi = 'Hadir'
+            info_gps = 'GPS terdeteksi'
 
         if tipe == 'masuk' and not absen_hari_ini:
             new_absen = Absensi(
@@ -1667,7 +1666,6 @@ def absensi():
                 lng_masuk=lng,
                 akurasi_masuk=akurasi,
                 alamat_masuk=alamat,
-                jarak_masuk_m=jarak,
             )
             db.session.add(new_absen)
             db.session.commit()
@@ -1679,12 +1677,11 @@ def absensi():
             absen_hari_ini.lng_pulang = lng
             absen_hari_ini.akurasi_pulang = akurasi
             absen_hari_ini.alamat_pulang = alamat
-            absen_hari_ini.jarak_pulang_m = jarak
             if lat is None or lng is None:
-                if (absen_hari_ini.status or '') == 'Hadir':
+                if normalisasi_status_absensi(absen_hari_ini.status) == 'Hadir':
                     absen_hari_ini.status = 'Hadir (Tanpa GPS)'
-            elif jarak is not None and jarak > OFFICE_RADIUS_M:
-                absen_hari_ini.status = 'Hadir (Luar Radius)'
+            elif normalisasi_status_absensi(absen_hari_ini.status) != (absen_hari_ini.status or ''):
+                absen_hari_ini.status = normalisasi_status_absensi(absen_hari_ini.status)
             db.session.commit()
             catat_log('Absensi', 'Absen Pulang', f'Absen pulang pukul {now_time} ({info_gps})')
             flash(f'Absen Pulang berhasil ({now_time}) · {info_gps}.', 'success')
@@ -1739,7 +1736,6 @@ def absensi():
                     'jam': r.jam_masuk or '-',
                     'lat': r.lat_masuk,
                     'lng': r.lng_masuk,
-                    'jarak': r.jarak_masuk_m,
                     'alamat': r.alamat_masuk or '-',
                 })
             if r.lat_pulang is not None and r.lng_pulang is not None:
@@ -1750,7 +1746,6 @@ def absensi():
                     'jam': r.jam_pulang or '-',
                     'lat': r.lat_pulang,
                     'lng': r.lng_pulang,
-                    'jarak': r.jarak_pulang_m,
                     'alamat': r.alamat_pulang or '-',
                 })
 
@@ -1770,8 +1765,8 @@ def absensi():
         target_hari=target_hari_raw,
         office_lat=OFFICE_LAT,
         office_lng=OFFICE_LNG,
-        office_radius_m=OFFICE_RADIUS_M,
         gps_points=gps_points,
+        normalisasi_status_absensi=normalisasi_status_absensi,
     )
 
 
@@ -2727,6 +2722,56 @@ def atur_akses_monitor_karyawan():
     return redirect(url_for('tiket_pekerjaan'))
 
 
+@app.route('/admin/backup-database')
+@login_required
+@admin_required
+def backup_database():
+    base_dir = os.path.abspath(os.path.dirname(__file__))
+    db_path = _resolve_sqlite_db_path(base_dir)
+    uploads_dir = os.path.join(base_dir, 'static', 'uploads')
+
+    if not db_path:
+        flash('File database SQLite tidak ditemukan!', 'danger')
+        return redirect(url_for('dashboard'))
+
+    timestamp = datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
+    memory_file = io.BytesIO()
+
+    with tempfile.NamedTemporaryFile(suffix='.db', delete=False) as tmp_db:
+        tmp_db_path = tmp_db.name
+
+    try:
+        _snapshot_sqlite(db_path, tmp_db_path)
+        db_arcname = os.path.relpath(db_path, base_dir).replace('\\', '/')
+
+        with zipfile.ZipFile(memory_file, 'w', zipfile.ZIP_DEFLATED) as zf:
+            zf.write(tmp_db_path, arcname=db_arcname)
+
+            if os.path.isdir(uploads_dir):
+                for root, _, files in os.walk(uploads_dir):
+                    for filename in files:
+                        file_path = os.path.join(root, filename)
+                        arcname = os.path.relpath(file_path, base_dir).replace('\\', '/')
+                        zf.write(file_path, arcname=arcname)
+    finally:
+        if os.path.exists(tmp_db_path):
+            try:
+                os.remove(tmp_db_path)
+            except OSError:
+                pass
+
+    memory_file.seek(0)
+    catat_log('Admin', 'Backup Database', f'Mengunduh backup database & uploads ({db_arcname})')
+    download_name = f'backup_office_v3_{timestamp}.zip'
+
+    return send_file(
+        memory_file,
+        mimetype='application/zip',
+        as_attachment=True,
+        download_name=download_name,
+    )
+
+
 @app.route('/hasil-kerja', methods=['GET', 'POST'])
 @login_required
 def hasil_kerja():
@@ -2790,7 +2835,6 @@ def hasil_kerja():
 
     records = q_hk.order_by(HasilKerja.waktu_upload.desc(), HasilKerja.id.desc()).all()
 
-    # Group by employee name for admin view
     grouped = []
     if is_admin:
         bucket = {}
@@ -3007,16 +3051,14 @@ def export_excel(modul):
                 'Karyawan': i.user.nama_lengkap,
                 'Jam Masuk': i.jam_masuk or '-',
                 'Jam Pulang': i.jam_pulang or '-',
-                'Status': i.status,
+                'Status': normalisasi_status_absensi(i.status),
                 'Keterangan Izin': i.keterangan_izin or '-',
                 'Persentase Kehadiran (%)': persen_map.get(i.user_id, 0.0),
                 'Lat Masuk': i.lat_masuk if i.lat_masuk is not None else '-',
                 'Lng Masuk': i.lng_masuk if i.lng_masuk is not None else '-',
-                'Jarak Masuk (m)': i.jarak_masuk_m if i.jarak_masuk_m is not None else '-',
                 'Alamat Masuk': i.alamat_masuk or '-',
                 'Lat Pulang': i.lat_pulang if i.lat_pulang is not None else '-',
                 'Lng Pulang': i.lng_pulang if i.lng_pulang is not None else '-',
-                'Jarak Pulang (m)': i.jarak_pulang_m if i.jarak_pulang_m is not None else '-',
                 'Alamat Pulang': i.alamat_pulang or '-',
             }
             for i in records
@@ -3033,7 +3075,6 @@ def export_excel(modul):
                 'Lengkap Pulang': r['lengkap_pulang'],
                 'Belum Pulang': r['belum_pulang'],
                 'Tanpa GPS': r['tanpa_gps'],
-                'Luar Radius': r['luar_radius'],
                 'Persentase Kehadiran (%)': r['persentase'],
             }
             for r in report_karyawan
@@ -3294,7 +3335,6 @@ def get_ssl_context():
     key_path = os.environ.get('SSL_KEY', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'key.pem'))
     local_ips = _get_all_local_ips()
 
-    # Reuse existing cert only if all current local IPs are included in its SANs
     if os.path.exists(cert_path) and os.path.exists(key_path):
         try:
             from cryptography import x509
