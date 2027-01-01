@@ -408,7 +408,6 @@
                         'st-pending' if t.status in ['Pending', 'Review'] else
                         'st-open'
                     %}
-                    {% set pic_name = t.assigned_to.nama_lengkap if t.assigned_to else '-' %}
                     <tr>
                         <td><span class="code-chip">{{ t.kode_tiket }}</span></td>
                         <td>
@@ -429,10 +428,15 @@
                                 <span class="avatar-circle" style="background:linear-gradient(135deg,#0ea5e9,#6366f1);"><i class="fa-solid fa-users" style="font-size:.7rem;"></i></span>
                                 <span>Semua Karyawan</span>
                             </div>
+                            {% elif t.assigned_users %}
+                            <div class="avatar-pill">
+                                <span class="avatar-circle"><i class="fa-solid fa-users" style="font-size:.7rem;"></i></span>
+                                <span>{{ t.assigned_users | map(attribute='nama_lengkap') | join(', ') }}</span>
+                            </div>
                             {% elif t.assigned_to %}
                             <div class="avatar-pill">
-                                <span class="avatar-circle">{{ pic_name[:1] | upper }}</span>
-                                <span>{{ pic_name }}</span>
+                                <span class="avatar-circle">{{ t.assigned_to.nama_lengkap[:1] | upper }}</span>
+                                <span>{{ t.assigned_to.nama_lengkap }}</span>
                             </div>
                             {% else %}
                             <span style="color:var(--muted);">-</span>

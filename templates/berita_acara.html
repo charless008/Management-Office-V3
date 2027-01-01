@@ -5,7 +5,12 @@
         <h4 class="fw-bold mb-0"><i class="fa-solid fa-file-contract text-primary me-1"></i> Berita Acara Lapangan</h4>
         <div class="text-muted small">Dokumentasi detail pekerjaan, serah terima, inspeksi, & kejadian lapangan siap cetak A4.</div>
     </div>
-    <div class="d-flex gap-2">
+    <div class="d-flex flex-wrap gap-2">
+        {% if current_user.role == 'superadmin' %}
+        <button type="button" class="btn btn-outline-primary btn-sm px-3" data-bs-toggle="modal" data-bs-target="#modalFormatWo">
+            <i class="fa-solid fa-sliders me-1"></i> Format No. WO
+        </button>
+        {% endif %}
         <a href="{{ url_for('export_excel', modul='berita_acara', tgl_dari=tgl_dari, tgl_sampai=tgl_sampai) }}" class="btn btn-success btn-sm px-3">
             <i class="fa-solid fa-file-excel me-1"></i> Export Excel
         </a>
@@ -37,7 +42,7 @@
         <table class="table table-hover datatable align-middle mb-0">
             <thead>
                 <tr>
-                    <th>Nomor BA</th>
+                    <th>No. Work Order</th>
                     <th>Tanggal</th>
                     <th>Jenis & Judul</th>
                     <th>Lokasi</th>
@@ -50,7 +55,7 @@
             <tbody>
                 {% for ba in records %}
                 <tr>
-                    <td class="fw-semibold text-nowrap font-monospace small">{{ ba.nomor_ba }}</td>
+                    <td class="fw-semibold text-nowrap font-monospace small">{{ ba.no_wo or ba.nomor_ba }}</td>
                     <td class="text-nowrap small">{{ ba.tanggal }}</td>
                     <td>
                         <div class="fw-bold small">{{ ba.judul }}</div>
@@ -88,7 +93,7 @@
                             <i class="fa-solid fa-print"></i> Cetak A4
                         </a>
                         <a href="{{ url_for('hapus_berita_acara', id=ba.id) }}" class="btn btn-outline-danger btn-sm"
-                           onclick="return confirm('Hapus Berita Acara {{ ba.nomor_ba }}?');" title="Hapus">
+                           onclick="return confirm('Hapus Work Order {{ ba.no_wo or ba.nomor_ba }}?');" title="Hapus">
                             <i class="fa-solid fa-trash"></i>
                         </a>
                     </td>
@@ -98,6 +103,51 @@
         </table>
     </div>
 </div>
+
+{% if current_user.role == 'superadmin' %}
+<!-- Modal Format Nomor Work Order -->
+<div class="modal fade" id="modalFormatWo" tabindex="-1" aria-labelledby="judulFormatWo" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <form method="POST" action="{{ url_for('simpan_template_work_order') }}" class="modal-content border-0 shadow-lg rounded-4" id="formTemplateWo" data-next="{{ wo_next }}">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold" id="judulFormatWo"><i class="fa-solid fa-sliders text-primary me-2"></i>Format Nomor Work Order</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
+            </div>
+            <div class="modal-body">
+                <div class="border rounded-3 bg-light text-center p-3 mb-3">
+                    <div class="small text-muted mb-1">Nomor berikutnya</div>
+                    <div class="fs-4 fw-bold font-monospace text-break" id="woPreview" aria-live="polite">{{ wo_preview }}</div>
+                </div>
+
+                <label for="woPreset" class="form-label small fw-semibold">Pilih contoh format</label>
+                <select id="woPreset" class="form-select form-select-sm mb-3">
+                    <option value="">Format sendiri</option>
+                    <option value="WO/{nomor:04d}/{bulan}/{tahun}">WO/0001/01/2027</option>
+                    <option value="{nomor:03d}/WO/{bulan}/{tahun}">001/WO/01/2027</option>
+                    <option value="WO-{tahun}{bulan}-{nomor:04d}">WO-202701-0001</option>
+                    <option value="WO/{tahun}/{nomor:05d}">WO/2027/00001</option>
+                </select>
+
+                <label for="woTemplate" class="form-label small fw-semibold">Format</label>
+                <input type="text" name="wo_template" id="woTemplate" class="form-control font-monospace" value="{{ wo_template }}" maxlength="70" autocomplete="off" spellcheck="false" required>
+                <div class="invalid-feedback" id="woError"></div>
+
+                <div class="small text-muted mt-3 mb-1">Sisipkan di posisi kursor</div>
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button" class="btn btn-outline-secondary btn-sm btn-token-wo" data-token="{nomor:04d}">Nomor urut</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm btn-token-wo" data-token="{bulan}">Bulan</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm btn-token-wo" data-token="{tahun}">Tahun</button>
+                </div>
+                <div class="form-text mt-2">Angka pada <code>{nomor:04d}</code> menentukan jumlah digit. Format baru hanya berlaku untuk Work Order berikutnya.</div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Batal</button>
+                <button type="submit" class="btn btn-primary btn-sm px-4" id="btnSimpanWo"><i class="fa-solid fa-floppy-disk me-1"></i> Simpan Format</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
 
 <!-- Modal Tambah Berita Acara -->
 <div class="modal fade" id="modalBeritaAcara" tabindex="-1" aria-hidden="true">
@@ -111,8 +161,8 @@
                 <h6 class="fw-bold text-primary border-bottom pb-2 mb-3">1. Identitas & Waktu Pelaksanaan</h6>
                 <div class="row g-3 mb-4">
                     <div class="col-md-4">
-                        <label class="form-label small fw-semibold">Nomor BA <span class="text-muted">(opsional, auto jika kosong)</span></label>
-                        <input type="text" name="nomor_ba" class="form-control form-control-sm" placeholder="Contoh: BA/0001/12/2026">
+                        <label class="form-label small fw-semibold">No. Work Order (otomatis)</label>
+                        <input type="text" id="previewNoWo" class="form-control form-control-sm font-monospace" value="{{ wo_preview }}" readonly>
                     </div>
                     <div class="col-md-4">
                         <label class="form-label small fw-semibold">Jenis Berita Acara *</label>
@@ -159,7 +209,29 @@
                     </div>
                 </div>
 
-                <h6 class="fw-bold text-primary border-bottom pb-2 mb-3">2. Data Para Pihak</h6>
+                <h6 class="fw-bold text-primary border-bottom pb-2 mb-3">2. Informasi Work Order</h6>
+                <div class="row g-3 mb-3">
+                    <div class="col-md-3"><label class="form-label small fw-semibold">Customer</label><input type="text" name="customer" class="form-control form-control-sm" placeholder="Nama customer"></div>
+                    <div class="col-md-3"><label class="form-label small fw-semibold">Tanggal Pembuatan</label><input type="date" name="tanggal_pembuatan" value="{{ today }}" class="form-control form-control-sm"></div>
+                    <div class="col-md-3"><label class="form-label small fw-semibold">Kawasan</label><input type="text" name="kawasan" class="form-control form-control-sm" placeholder="Kawasan / area"></div>
+                    <div class="col-md-6"><label class="form-label small fw-semibold">Product / Mesin</label><input type="text" name="produk_mesin" class="form-control form-control-sm" placeholder="Nama produk, mesin, atau perangkat"></div>
+                    <div class="col-md-6"><label class="form-label small fw-semibold">Jenis Industri</label><input type="text" name="jenis_industri" class="form-control form-control-sm" placeholder="Contoh: manufaktur, properti, retail"></div>
+                </div>
+                <div class="border rounded-3 p-3 mb-4 bg-light-subtle">
+                    <div class="small fw-bold mb-2">Subject / Jenis Pekerjaan</div>
+                    <div class="row g-2">
+                        {% for value, label in [('Pembahasan Project','Pembahasan Project'),('Pengerjaan Project','Pengerjaan Project'),('Commissioning Project','Commissioning Project'),('Pemasangan Product','Pemasangan Product'),('Inspection Product','Inspection Product'),('Replacement Other Brand','Replacement Other Brand'),('Service / Troubleshoot','Service / Troubleshoot'),('System Modification','System Modification'),('Lainnya','Lainnya')] %}
+                        <div class="col-6 col-md-4"><label class="form-check small"><input class="form-check-input" type="checkbox" name="subjek[]" value="{{ value }}"> <span class="form-check-label">{{ label }}</span></label></div>
+                        {% endfor %}
+                        <div class="col-12"><input type="text" name="subjek_lainnya" class="form-control form-control-sm" placeholder="Rincian subject lainnya"></div>
+                    </div>
+                </div>
+                <div class="row g-3 mb-4">
+                    <div class="col-md-6"><label class="form-label small fw-semibold">Tanggal Pengajuan</label><input type="date" name="tanggal_pengajuan" class="form-control form-control-sm"></div>
+                    <div class="col-md-6"><label class="form-label small fw-semibold">Tanggal Pelaksanaan</label><input type="date" name="tanggal_pelaksanaan" class="form-control form-control-sm"></div>
+                </div>
+
+                <h6 class="fw-bold text-primary border-bottom pb-2 mb-3">3. Data Para Pihak</h6>
                 <div class="row g-3 mb-4">
                     <div class="col-md-6">
                         <div class="border rounded-3 p-3 bg-light-subtle">
@@ -179,7 +251,7 @@
                     </div>
                 </div>
 
-                <h6 class="fw-bold text-primary border-bottom pb-2 mb-3">3. Uraian Detail, Temuan & Kesimpulan</h6>
+                <h6 class="fw-bold text-primary border-bottom pb-2 mb-3">4. Uraian Detail, Temuan & Kesimpulan</h6>
                 <div class="row g-3 mb-4">
                     <div class="col-12">
                         <label class="form-label small fw-semibold">Uraian Pekerjaan / Kronologi Lapangan *</label>
@@ -200,7 +272,7 @@
                 </div>
 
                 <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
-                    <h6 class="fw-bold text-primary mb-0">4. Daftar Barang / Material / Checklist Lapangan</h6>
+                    <h6 class="fw-bold text-primary mb-0">5. Daftar Barang / Material / Checklist Lapangan</h6>
                     <button type="button" class="btn btn-outline-primary btn-sm" id="btnTambahItemBA">
                         <i class="fa-solid fa-plus me-1"></i> Tambah Baris
                     </button>
@@ -241,6 +313,35 @@
                         </tbody>
                     </table>
                 </div>
+
+                <h6 class="fw-bold text-primary border-bottom pb-2 mb-3 mt-4">6. Persetujuan & Tanda Tangan Digital</h6>
+                <div class="alert alert-info py-2 small">Tanda tangan dapat digambar memakai mouse atau jari di layar HP. Nama dan jabatan akan dicetak bersama tanda tangan.</div>
+                <div class="d-flex flex-wrap align-items-center gap-3 border rounded-3 bg-light-subtle p-3 mb-3">
+                    <label for="opasitasCap" class="small fw-bold mb-0">Ketebalan / transparansi cap</label>
+                    <input type="range" id="opasitasCap" name="opasitas_cap" min="5" max="75" step="1" value="28" class="form-range flex-grow-1 mb-0" style="max-width:260px">
+                    <span class="badge text-bg-primary" id="opasitasCapValue">28%</span>
+                    <span class="small text-muted">Geser ke kiri agar coretan tanda tangan lebih jelas.</span>
+                </div>
+                <div class="row g-3">
+                    {% for key, title, default_role in [('diajukan','Customer · Diajukan','Customer'),('disetujui','Customer · Disetujui','Customer / Approver'),('diterima','Engineering · Diterima','Technical Manager'),('dikerjakan','Engineering · Dikerjakan Oleh','Technician')] %}
+                    <div class="col-md-6">
+                        <div class="border rounded-3 p-3 h-100">
+                            <div class="fw-bold small mb-2">{{ title }}</div>
+                            <input type="text" name="nama_{{ key }}" class="form-control form-control-sm mb-2" placeholder="Nama penanda tangan">
+                            <input type="text" name="jabatan_{{ key }}" class="form-control form-control-sm mb-2" value="{{ default_role }}" placeholder="Jabatan">
+                            <div class="signature-preview border rounded-2 bg-white overflow-hidden" style="position:relative;height:130px;">
+                                <img class="stamp-preview" data-stamp-preview="cap_{{ key }}" src="{{ url_for('static', filename='img/stampel_png.png') }}" alt="Preview cap" style="display:none;position:absolute;z-index:1;left:50%;top:50%;transform:translate(-50%,-50%);width:76%;height:92%;object-fit:contain;">
+                                <canvas class="ba-signature" data-signature="ttd_{{ key }}" aria-label="Area tanda tangan {{ title }}" style="position:relative;z-index:2;display:block;width:100%;height:130px;touch-action:none;background:transparent;"></canvas>
+                            </div>
+                            <input type="hidden" name="ttd_{{ key }}">
+                            <div class="d-flex justify-content-between align-items-center mt-2">
+                                <label class="form-check small mb-0"><input class="form-check-input toggle-cap" type="checkbox" name="cap_{{ key }}" value="1" data-preview="cap_{{ key }}"> <span class="form-check-label">Tambahkan cap</span></label>
+                                <button type="button" class="btn btn-outline-secondary btn-sm btn-clear-signature" data-clear="ttd_{{ key }}">Hapus tanda tangan</button>
+                            </div>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
             </div>
             <div class="modal-footer bg-light">
                 <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Batal</button>
@@ -252,6 +353,55 @@
 
 <script>
 document.addEventListener('DOMContentLoaded', () => {
+    const formWo = document.getElementById('formTemplateWo');
+    if (formWo) {
+        const input = document.getElementById('woTemplate');
+        const preview = document.getElementById('woPreview');
+        const preset = document.getElementById('woPreset');
+        const error = document.getElementById('woError');
+        const btnSimpan = document.getElementById('btnSimpanWo');
+
+        const perbaruiPreview = () => {
+            const now = new Date();
+            const template = input.value.trim();
+            const contoh = template
+                .replace(/\{nomor(?::0(\d+)d)?\}/g, (cocok, digit) => String(formWo.dataset.next).padStart(Number(digit || 0), '0'))
+                .replaceAll('{bulan}', String(now.getMonth() + 1).padStart(2, '0'))
+                .replaceAll('{tahun}', String(now.getFullYear()));
+
+            let pesan = '';
+            if (!/\{nomor(?::0\d+d)?\}/.test(template)) pesan = 'Format wajib memuat nomor urut, misalnya {nomor:04d}.';
+            else if (/[{}]/.test(contoh)) pesan = 'Ada token yang salah. Gunakan tombol sisipkan di bawah.';
+            else if (contoh.length > 80) pesan = 'Hasil nomor maksimal 80 karakter.';
+
+            preview.textContent = pesan ? '-' : contoh;
+            error.textContent = pesan;
+            input.classList.toggle('is-invalid', Boolean(pesan));
+            btnSimpan.disabled = Boolean(pesan);
+            preset.value = [...preset.options].some(o => o.value === template) ? template : '';
+        };
+
+        input.addEventListener('input', perbaruiPreview);
+        preset.addEventListener('change', () => {
+            if (!preset.value) return;
+            input.value = preset.value;
+            perbaruiPreview();
+        });
+        formWo.querySelectorAll('.btn-token-wo').forEach(button => {
+            button.addEventListener('click', () => {
+                input.setRangeText(button.dataset.token, input.selectionStart, input.selectionEnd, 'end');
+                input.focus();
+                perbaruiPreview();
+            });
+        });
+        // Batal / tutup pop up: kembali ke format yang tersimpan
+        document.getElementById('modalFormatWo').addEventListener('hidden.bs.modal', () => {
+            formWo.reset();
+            perbaruiPreview();
+        });
+        perbaruiPreview();
+    }
+
     const modalEl = document.getElementById('modalBeritaAcara');
     const form = modalEl.querySelector('form');
     const modalTitle = modalEl.querySelector('.modal-title');
@@ -260,6 +410,94 @@ document.addEventListener('DOMContentLoaded', () => {
     const btnAdd = document.getElementById('btnTambahItemBA');
     const createAction = "{{ url_for('berita_acara') }}";
     const rowTemplate = tbody.querySelector('tr').cloneNode(true);
+    const signaturePads = new Map();
+
+    function initSignaturePad(canvas) {
+        const field = canvas.dataset.signature;
+        const hidden = form.querySelector(`[name="${field}"]`);
+        canvas.width = 900;
+        canvas.height = 260;
+        const ctx = canvas.getContext('2d');
+        ctx.lineWidth = 5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#172554';
+        const clear = () => {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            hidden.value = '';
+        };
+        const point = e => {
+            const rect = canvas.getBoundingClientRect();
+            return { x: (e.clientX - rect.left) * canvas.width / rect.width,
+                     y: (e.clientY - rect.top) * canvas.height / rect.height };
+        };
+        let drawing = false;
+        canvas.addEventListener('pointerdown', e => {
+            drawing = true;
+            canvas.setPointerCapture(e.pointerId);
+            const p = point(e);
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.fillStyle = ctx.strokeStyle;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+            ctx.fill();
+            e.preventDefault();
+        });
+        canvas.addEventListener('pointermove', e => {
+            if (!drawing) return;
+            const p = point(e);
+            ctx.lineTo(p.x, p.y);
+            ctx.stroke();
+            e.preventDefault();
+        });
+        const finish = () => {
+            if (!drawing) return;
+            drawing = false;
+            hidden.value = canvas.toDataURL('image/png');
+        };
+        canvas.addEventListener('pointerup', finish);
+        canvas.addEventListener('pointercancel', finish);
+        clear();
+        signaturePads.set(field, { canvas, ctx, clear, hidden });
+    }
+
+    function clearSignaturePads() {
+        signaturePads.forEach(pad => pad.clear());
+    }
+
+    function syncCapPreviews() {
+        const opacity = Number(document.getElementById('opasitasCap').value || 28) / 100;
+        document.getElementById('opasitasCapValue').textContent = `${Math.round(opacity * 100)}%`;
+        document.querySelectorAll('.toggle-cap').forEach(toggle => {
+            const preview = document.querySelector(`[data-stamp-preview="${toggle.dataset.preview}"]`);
+            if (!preview) return;
+            preview.style.display = toggle.checked ? 'block' : 'none';
+            preview.style.opacity = opacity;
+        });
+    }
+
+    function restoreSignaturePads() {
+        signaturePads.forEach(pad => {
+            const src = pad.hidden.value;
+            pad.ctx.clearRect(0, 0, pad.canvas.width, pad.canvas.height);
+            if (!src) return;
+            const image = new Image();
+            image.onload = () => {
+                pad.ctx.drawImage(image, 0, 0, pad.canvas.width, pad.canvas.height);
+                pad.hidden.value = src;
+            };
+            image.src = src;
+        });
+    }
+
+    document.querySelectorAll('.ba-signature').forEach(initSignaturePad);
+    document.querySelectorAll('.btn-clear-signature').forEach(button => {
+        button.addEventListener('click', () => signaturePads.get(button.dataset.clear)?.clear());
+    });
+    document.querySelectorAll('.toggle-cap').forEach(toggle => toggle.addEventListener('change', syncCapPreviews));
+    document.getElementById('opasitasCap').addEventListener('input', syncCapPreviews);
+    syncCapPreviews();
 
     function resetRowInputs(tr, item = null) {
         tr.querySelector('[name="nama_item[]"]').value = item ? item.nama_item : '';
@@ -288,6 +526,8 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelector('[data-bs-target="#modalBeritaAcara"]')?.addEventListener('click', () => {
         form.action = createAction;
         form.reset();
+        clearSignaturePads();
+        syncCapPreviews();
         modalTitle.innerHTML = '<i class="fa-solid fa-file-contract me-2"></i>Buat Berita Acara Lapangan';
         submitBtn.innerHTML = '<i class="fa-solid fa-save me-1"></i> Simpan Berita Acara';
         tbody.innerHTML = '';
@@ -302,14 +542,27 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!btn) return;
         const data = JSON.parse(btn.dataset.payload || '{}');
         form.action = btn.dataset.url;
-        modalTitle.innerHTML = `<i class="fa-solid fa-pen-to-square me-2"></i>Edit Berita Acara (${data.nomor_ba})`;
+        modalTitle.innerHTML = `<i class="fa-solid fa-pen-to-square me-2"></i>Edit Work Order (${data.no_wo || data.nomor_ba})`;
         submitBtn.innerHTML = '<i class="fa-solid fa-save me-1"></i> Simpan Perubahan';
 
         Object.keys(data).forEach(k => {
             if (k === 'items') return;
+            if (k === 'no_wo') {
+                const previewNoWo = document.getElementById('previewNoWo');
+                if (previewNoWo) previewNoWo.value = data[k] || data.nomor_ba || '';
+                return;
+            }
+            if (k === 'subjek') {
+                const selected = new Set(Array.isArray(data[k]) ? data[k] : []);
+                form.querySelectorAll('[name="subjek[]"]').forEach(el => { el.checked = selected.has(el.value); });
+                return;
+            }
             const el = form.querySelector(`[name="${k}"]`);
-            if (el) el.value = data[k] ?? '';
+            if (el && el.type === 'checkbox') el.checked = Boolean(data[k]);
+            else if (el) el.value = data[k] ?? '';
         });
+        syncCapPreviews();
+        restoreSignaturePads();
 
         tbody.innerHTML = '';
         const items = (data.items && data.items.length) ? data.items : [null];

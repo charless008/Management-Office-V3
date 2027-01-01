@@ -1,0 +1,44 @@
+{% extends 'base.html' %}
+{% block content %}
+<h4 class="fw-bold mb-3"><i class="fa-solid fa-laptop text-primary me-2"></i>Perangkat Login <span class="badge bg-success">{{ daftar|length }} online</span></h4>
+<div class="card p-3">
+    <div class="table-responsive">
+        <table class="table table-hover datatable align-middle">
+            <thead><tr><th>Login Sejak</th><th>User</th><th>Perangkat</th><th>Alamat IP</th><th>Aksi</th></tr></thead>
+            <tbody>
+                {% for p in daftar %}
+                <tr>
+                    <td>{{ p.waktu.strftime('%Y-%m-%d %H:%M') }}</td>
+                    <td><i class="fa-solid fa-circle text-success me-1" style="font-size:.55rem"></i>{{ p.user.nama_lengkap }}</td>
+                    <td title="{{ p.user_agent }}">{{ p.perangkat }}</td>
+                    <td>{{ p.ip_address or '-' }}</td>
+                    <td class="text-nowrap">
+                        {% if p.token == session.get('perangkat_token') %}<span class="badge bg-primary">Perangkat ini</span>
+                        {% else %}
+                        <form method="POST" action="{{ url_for('keluarkan_perangkat', id=p.id) }}" class="d-inline">
+                            <button class="btn btn-sm btn-outline-danger" onclick="return confirm('Logout perangkat ini?')"><i class="fa-solid fa-right-from-bracket me-1"></i>Logout</button>
+                            <button class="btn btn-sm btn-danger" name="semua" value="1" onclick="return confirm('Logout semua perangkat user ini, kecuali perangkat Anda?')">Semua</button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% if riwayat %}
+<div class="card p-3 mt-3">
+    <h6 class="fw-bold">Notifikasi Login Terbaru</h6>
+    <p class="small text-muted mb-2">Bukan Anda yang login? Logout perangkat tersebut, lalu ganti password.</p>
+    {% for r in riwayat %}
+    <div class="border-top py-2 small">
+        <b>{{ r.user.nama_lengkap if r.user else '-' }}</b> &middot; {{ r.perangkat }} &middot; {{ r.ip_address }} &middot; {{ r.waktu.strftime('%d-%m %H:%M') }}
+        {% if r.lain %}<span class="badge bg-danger">Perangkat/IP lain</span>{% endif %}
+        {% if r.id in baru %}<span class="badge bg-primary">Baru</span>{% endif %}
+    </div>
+    {% endfor %}
+</div>
+{% endif %}
+<script>setTimeout(() => location.reload(), 30000);</script>
+{% endblock %}

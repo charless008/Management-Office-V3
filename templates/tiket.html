@@ -164,6 +164,12 @@
                     <td class="small">
                         {% if t.pic_semua %}
                             <span class="badge rounded-pill bg-info-subtle text-info-emphasis"><i class="fa-solid fa-users me-1"></i>Semua Karyawan</span>
+                        {% elif t.assigned_users %}
+                            <div class="d-flex flex-wrap gap-1">
+                            {% for pic in t.assigned_users %}
+                                <span class="badge rounded-pill bg-primary-subtle text-primary-emphasis"><i class="fa-solid fa-user me-1"></i>{{ pic.nama_lengkap }}</span>
+                            {% endfor %}
+                            </div>
                         {% else %}
                             {{ t.assigned_to.nama_lengkap if t.assigned_to else '-' }}
                         {% endif %}
@@ -254,13 +260,13 @@
                     </div>
                     <div class="col-md-4">
                         <label class="form-label small fw-semibold">PIC / Ditugaskan ke</label>
-                        <select name="assigned_to_id" class="form-select form-select-sm">
-                            <option value="">-- Belum Ditentukan --</option>
+                        <select name="assigned_to_ids" class="form-select form-select-sm" id="assignedToIds" multiple size="4" aria-describedby="picHelp">
                             <option value="ALL">Semua Karyawan</option>
                             {% for u in daftar_user %}
                             <option value="{{ u.id }}">{{ u.nama_lengkap }}</option>
                             {% endfor %}
                         </select>
+                        <div class="form-text" id="picHelp">Pilih satu atau beberapa nama. Pilihan “Semua Karyawan” berlaku untuk seluruh tim.</div>
                     </div>
                     <div class="col-md-4">
                         <label class="form-label small fw-semibold">Prioritas</label>
@@ -341,10 +347,22 @@ document.addEventListener('DOMContentLoaded', () => {
         btnSubmit.innerHTML = '<i class="fa-solid fa-save me-1"></i> Simpan Perubahan';
         Object.keys(data).forEach(k => {
             const el = form.querySelector(`[name="${k}"]`);
-            if (el && el.type === 'checkbox') el.checked = Boolean(data[k]);
+            if (el && el.multiple) {
+                const ids = Array.isArray(data[k]) ? data[k].map(String) : [];
+                Array.from(el.options).forEach(option => { option.selected = ids.includes(option.value); });
+            }
+            else if (el && el.type === 'checkbox') el.checked = Boolean(data[k]);
             else if (el) el.value = data[k] ?? '';
         });
         bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    });
+
+    const picSelect = document.getElementById('assignedToIds');
+    picSelect.addEventListener('change', () => {
+        const allOption = Array.from(picSelect.options).find(option => option.value === 'ALL');
+        if (allOption?.selected) {
+            Array.from(picSelect.options).forEach(option => { if (option.value !== 'ALL') option.selected = false; });
+        }
     });
 });
 </script>

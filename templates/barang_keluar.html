@@ -1,0 +1,166 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h4 class="fw-bold"><i class="fa-solid fa-right-from-bracket text-primary"></i> Barang Keluar Kantor</h4>
+    <a href="{{ url_for('inventory') }}" class="btn btn-light border btn-sm">Kembali ke Inventory</a>
+</div>
+
+<div class="d-flex gap-2 mb-3">
+    <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalAmbil"><i class="fa-solid fa-qrcode"></i> Bawa Barang</button>
+    <button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#modalKembali"><i class="fa-solid fa-rotate-left"></i> Kembalikan Barang</button>
+</div>
+
+{% for id, judul, aksi in [('Ambil', 'Bawa Barang', url_for('barang_keluar')), ('Kembali', 'Kembalikan Barang', url_for('scan_kembali'))] %}
+<div class="modal fade" id="modal{{ id }}" tabindex="-1">
+  <div class="modal-dialog modal-dialog-scrollable">
+    <form method="POST" action="{{ aksi }}" class="modal-content">
+      <div class="modal-header"><h5 class="modal-title">{{ judul }}</h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        {% if id == 'Ambil' %}<input type="text" name="keperluan" class="form-control mb-2" maxlength="255" placeholder="Keperluan / tujuan" required>{% endif %}
+        <button type="button" class="btn btn-outline-dark w-100 mb-2 kamera"><i class="fa-solid fa-camera"></i> Scan QR dengan Kamera</button>
+        <div id="kamera{{ id }}"></div>
+        <input type="search" class="form-control kode" placeholder="Cari kode / nama barang, atau scan" autocomplete="off">
+        <div class="list-group saran mb-2 shadow-sm" style="max-height:220px; overflow-y:auto;"></div>
+        <div class="small text-danger pesan"></div>
+        <ul class="list-group daftar"></ul>
+      </div>
+      <div class="modal-footer"><button type="submit" class="btn btn-primary">Simpan</button></div>
+    </form>
+  </div>
+</div>
+{% endfor %}
+
+<div class="card p-3">
+    <div class="table-responsive">
+        <table class="table table-hover datatable align-middle">
+            <thead><tr><th>Jam Keluar</th><th>Karyawan</th><th>Barang Dibawa</th><th>Keperluan</th><th>Status / Jam Kembali</th></tr></thead>
+            <tbody>
+                {% for r in riwayat %}
+                <tr>
+                    <td>{{ r.jam_keluar.strftime('%d-%m-%Y %H:%M') }}</td>
+                    <td>{{ r.user.nama_lengkap if r.user else '-' }}</td>
+                    <td>{% for d in r.items %}<div>{{ d.barang.kode_barang }} - {{ d.barang.nama_barang }} &times; {{ d.jumlah }}{% if d.sisa and not r.jam_kembali %} <span class="text-danger">(belum kembali {{ d.sisa }})</span>{% endif %}</div>{% endfor %}</td>
+                    <td>{{ r.keperluan }}</td>
+                    <td>
+                        {% if r.jam_kembali %}{{ r.jam_kembali.strftime('%d-%m-%Y %H:%M') }}
+                        {% else %}
+                        <span class="badge bg-warning text-dark mb-1">Belum Kembali</span>
+                        <form method="POST" action="{{ url_for('barang_kembali', id=r.id) }}">
+                            <button class="btn btn-sm btn-success">Sudah Kembali</button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+let timerToast;
+function beritahu(teks, ok) {
+    let t = document.getElementById('toastScan');
+    if (!t) {
+        t = document.createElement('div');
+        t.id = 'toastScan';
+        t.setAttribute('role', 'status');
+        t.style.cssText = 'position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:2000;padding:10px 18px;border-radius:999px;color:#fff;font-weight:600;max-width:90%;pointer-events:none;';
+        document.body.append(t);
+    }
+    t.textContent = (ok ? '\u2713 ' : '\u26a0 ') + teks;
+    t.style.background = ok ? '#16a34a' : '#dc2626';
+    t.hidden = false;
+    clearTimeout(timerToast);
+    timerToast = setTimeout(() => t.hidden = true, 1800);
+}
+function siapkan(nama, barang) {
+    const modal = document.getElementById('modal' + nama);
+    const cari = s => modal.querySelector(s);
+    const input = cari('.kode'), daftar = cari('.daftar'), saran = cari('.saran'), pesan = cari('.pesan');
+    let kamera = null, bolehScan = 0;
+
+    function tambah(kode) {
+        const b = barang.find(x => x.kode.toLowerCase() === kode.trim().toLowerCase());
+        pesan.textContent = '';
+        if (!b) { pesan.textContent = 'Kode "' + kode + '" tidak ada di daftar.'; return false; }
+        let baris = daftar.querySelector('[data-id="' + b.id + '"]');
+        if (baris) {
+            const q = baris.querySelector('[name=jumlah]');
+            if (+q.value < b.maks) q.value = +q.value + 1;
+            else pesan.textContent = 'Maksimal ' + b.maks + ' untuk ' + b.nama + '.';
+            return !pesan.textContent;
+        }
+        baris = document.createElement('li');
+        baris.className = 'list-group-item d-flex gap-2 align-items-center';
+        baris.dataset.id = b.id;
+        baris.innerHTML = '<span class="flex-grow-1"></span><input type="hidden" name="item_id">' +
+            '<input type="number" name="jumlah" class="form-control form-control-sm" style="width:75px" min="1" value="1">' +
+            '<button type="button" class="btn-close"></button>';
+        baris.querySelector('span').textContent = b.kode + ' - ' + b.nama;
+        baris.querySelector('[name=item_id]').value = b.id;
+        baris.querySelector('[name=jumlah]').max = b.maks;
+        baris.querySelector('.btn-close').onclick = () => baris.remove();
+        daftar.append(baris);
+        return true;
+    }
+    function cocok() {
+        const q = input.value.trim().toLowerCase();
+        return q ? barang.filter(b => (b.kode + ' ' + b.nama).toLowerCase().includes(q)).slice(0, 20) : [];
+    }
+    function pilih(kode) { tambah(kode); input.value = ''; saran.replaceChildren(); input.focus(); }
+    input.addEventListener('input', () => {
+        saran.replaceChildren(...cocok().map(b => {
+            const t = document.createElement('button');
+            t.type = 'button';
+            t.className = 'list-group-item list-group-item-action';
+            t.textContent = b.kode + ' - ' + b.nama + ' (' + b.maks + ')';
+            t.onclick = () => pilih(b.kode);
+            return t;
+        }));
+        pesan.textContent = input.value.trim() && !saran.children.length ? 'Barang tidak ditemukan.' : '';
+    });
+    input.addEventListener('keydown', e => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const q = input.value.trim().toLowerCase();
+        if (!q) return;
+        // kode yang persis sama didahulukan (scanner USB), selain itu saran teratas
+        const b = barang.find(x => x.kode.toLowerCase() === q) || cocok()[0];
+        pilih(b ? b.kode : q);
+    });
+    cari('form').addEventListener('submit', e => {
+        if (!daftar.children.length) { e.preventDefault(); pesan.textContent = 'Belum ada barang.'; }
+    });
+    cari('.kamera').onclick = async () => {
+        if (kamera) return;
+        try {
+            kamera = new Html5Qrcode('kamera' + nama);
+            await kamera.start({facingMode: 'environment'}, {fps: 10, qrbox: 200}, teks => {
+                // jeda 3 detik setelah setiap scan
+                if (Date.now() >= bolehScan) {
+                    bolehScan = Date.now() + 3000;
+                    const ok = tambah(teks);
+                    if (navigator.vibrate) navigator.vibrate(ok ? 150 : [80, 60, 80]);
+                    beritahu(ok ? 'Berhasil: ' + teks : pesan.textContent, ok);
+                }
+            });
+        } catch (e) {
+            kamera = null;
+            pesan.textContent = 'Kamera tidak bisa dibuka. Buka lewat HTTPS dan izinkan kamera.';
+        }
+    };
+    modal.addEventListener('hidden.bs.modal', async () => {
+        if (kamera) { try { await kamera.stop(); kamera.clear(); } catch (e) {} kamera = null; }
+    });
+}
+document.addEventListener('DOMContentLoaded', () => {
+    siapkan('Ambil', {{ tersedia|tojson }});
+    siapkan('Kembali', {{ dipinjam|tojson }});
+    const tuju = {'#ambil': 'modalAmbil', '#kembali': 'modalKembali'}[location.hash];
+    if (tuju) new bootstrap.Modal(document.getElementById(tuju)).show();
+});
+</script>
+
+{% endblock %}

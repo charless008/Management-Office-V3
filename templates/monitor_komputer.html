@@ -1,0 +1,107 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h4 class="fw-bold mb-1"><i class="fa-solid fa-server text-primary me-2"></i>Monitoring Server Aplikasi</h4>
+    <div class="text-muted small">Memantau komputer/server tempat aplikasi SIAP Office sedang berjalan.</div>
+  </div>
+  <span class="badge text-bg-success rounded-pill px-3 py-2"><i class="fa-solid fa-arrows-rotate me-1"></i>Live · refresh 3 detik</span>
+</div>
+
+<div class="alert alert-info border-0 rounded-4 mb-3">
+  <div class="fw-bold"><i class="fa-solid fa-circle-info me-1"></i>Hanya server aplikasi ini</div>
+  <div class="small mt-1">Metrik dibaca langsung oleh proses Flask dari mesin yang menjalankan SIAP Office. Tidak ada agent, token, atau akses ke komputer pengguna. Statistik jaringan menunjukkan total byte masuk/keluar per interface jaringan server.</div>
+</div>
+
+<div class="row g-3 mb-3">
+  <div class="col-6 col-xl-3"><div class="card p-3 h-100"><div class="text-muted small fw-semibold">CPU SERVER</div><div class="fs-2 fw-bold" id="cpuValue">—</div><div class="progress mt-1" style="height:7px"><div id="cpuBar" class="progress-bar" style="width:0%"></div></div></div></div>
+  <div class="col-6 col-xl-3"><div class="card p-3 h-100"><div class="text-muted small fw-semibold">MEMORI / RAM</div><div class="fs-2 fw-bold" id="memoryValue">—</div><div class="small text-muted" id="memoryDetail">—</div><div class="progress mt-1" style="height:7px"><div id="memoryBar" class="progress-bar bg-info" style="width:0%"></div></div></div></div>
+  <div class="col-6 col-xl-3"><div class="card p-3 h-100"><div class="text-muted small fw-semibold">PENYIMPANAN SISTEM</div><div class="fs-2 fw-bold" id="diskValue">—</div><div class="small text-muted" id="diskDetail">—</div><div class="progress mt-1" style="height:7px"><div id="diskBar" class="progress-bar bg-warning" style="width:0%"></div></div></div></div>
+  <div class="col-6 col-xl-3"><div class="card p-3 h-100"><div class="text-muted small fw-semibold">UPTIME SERVER</div><div class="fs-4 fw-bold mt-2" id="uptimeValue">—</div><div class="small text-muted text-truncate" id="hostnameValue">—</div></div></div>
+</div>
+
+<div class="row g-3 mb-3">
+  <div class="col-lg-6"><div class="card p-3 h-100"><div class="fw-bold mb-2"><i class="fa-solid fa-microchip text-primary me-1"></i>Detail prosesor</div><div id="cpuInfo" class="small text-muted mb-2">Mengambil informasi CPU…</div><div id="coreList" class="row g-2"></div></div></div>
+  <div class="col-lg-6"><div class="card p-3 h-100"><div class="fw-bold mb-2"><i class="fa-solid fa-memory text-info me-1"></i>Swap / memori virtual</div><div class="d-flex justify-content-between"><span>Terpakai</span><b id="swapValue">—</b></div><div class="progress my-2" style="height:8px"><div id="swapBar" class="progress-bar bg-info" style="width:0%"></div></div><div class="small text-muted" id="swapDetail">—</div><hr><div class="small text-muted">Proses aktif terdeteksi: <b id="processCount">—</b><div>Daftar proses diperbarui <span id="processUpdated">—</span></div></div></div></div>
+</div>
+
+<div class="row g-3 mb-3">
+  <div class="col-md-6"><div class="card p-3 h-100"><div class="d-flex justify-content-between"><div><div class="text-muted small fw-semibold">DOWNLOAD / TRAFIK MASUK</div><div class="fs-3 fw-bold text-primary" id="rxRate">—</div></div><i class="fa-solid fa-arrow-down fs-3 text-primary opacity-50"></i></div><div class="small text-muted">Akumulasi masuk: <span id="rxTotal">—</span></div></div></div>
+  <div class="col-md-6"><div class="card p-3 h-100"><div class="d-flex justify-content-between"><div><div class="text-muted small fw-semibold">UPLOAD / TRAFIK KELUAR</div><div class="fs-3 fw-bold text-success" id="txRate">—</div></div><i class="fa-solid fa-arrow-up fs-3 text-success opacity-50"></i></div><div class="small text-muted">Akumulasi keluar: <span id="txTotal">—</span></div></div></div>
+</div>
+
+<div class="card p-3 mb-3">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+    <div class="fw-bold"><i class="fa-solid fa-chart-area text-primary me-1"></i>Tren pemakaian server</div>
+    <div class="small text-muted">Sampel selama halaman terbuka · terakhir <span id="sampleTime">—</span></div>
+  </div>
+  <canvas id="serverChart" height="190" aria-label="Grafik CPU, RAM, dan trafik server"></canvas>
+</div>
+
+<div class="card p-3 mb-3">
+  <div class="fw-bold mb-2"><i class="fa-solid fa-hard-drive text-primary me-1"></i>Partisi penyimpanan</div>
+  <div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th>Mount / Drive</th><th>Perangkat</th><th>Filesystem</th><th>Terpakai</th><th>Bebas</th><th>Persentase</th></tr></thead><tbody id="partitionRows"><tr><td colspan="6" class="text-center text-muted">Mengambil data partisi…</td></tr></tbody></table></div>
+</div>
+
+<div class="card p-3 mb-3">
+  <div class="fw-bold mb-2"><i class="fa-solid fa-compact-disc text-primary me-1"></i>Aktivitas disk</div>
+  <div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead><tr><th>Disk</th><th>Total baca / tulis</th><th>Kecepatan baca</th><th>Kecepatan tulis</th><th>Operasi baca / tulis</th><th>Waktu baca / tulis</th></tr></thead><tbody id="diskIoRows"><tr><td colspan="6" class="text-center text-muted">Mengambil statistik disk…</td></tr></tbody></table></div>
+</div>
+
+<div class="card p-3">
+  <div class="fw-bold mb-2"><i class="fa-solid fa-network-wired text-primary me-1"></i>Interface jaringan</div>
+  <div class="table-responsive"><table class="table table-hover align-middle mb-0">
+    <thead><tr><th>Interface</th><th>Status / IP</th><th>Masuk</th><th>Keluar</th><th>Download saat ini</th><th>Upload saat ini</th><th>Error / Drop</th></tr></thead>
+    <tbody id="networkRows"><tr><td colspan="7" class="text-center text-muted py-3">Mengambil statistik interface…</td></tr></tbody>
+  </table></div>
+</div>
+
+<div class="card p-3 mt-3">
+  <div class="fw-bold mb-2"><i class="fa-solid fa-wave-square text-success me-1"></i>Tren trafik jaringan</div>
+  <div class="small text-muted mb-2">Megabit per detik; trafik loopback tidak dihitung dalam total.</div>
+  <canvas id="trafficChart" height="150" aria-label="Grafik trafik jaringan masuk dan keluar"></canvas>
+</div>
+
+<div class="row g-3 mt-0">
+  <div class="col-lg-6"><div class="card p-3 h-100"><div class="fw-bold mb-2"><i class="fa-solid fa-gauge-high text-danger me-1"></i>Proses tertinggi berdasarkan CPU</div><div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>PID</th><th>Proses</th><th>CPU</th><th>RAM</th><th>Status</th></tr></thead><tbody id="topCpuRows"><tr><td colspan="5" class="text-center text-muted">Mengambil data proses…</td></tr></tbody></table></div></div></div>
+  <div class="col-lg-6"><div class="card p-3 h-100"><div class="fw-bold mb-2"><i class="fa-solid fa-memory text-warning me-1"></i>Proses tertinggi berdasarkan RAM</div><div class="table-responsive"><table class="table table-sm align-middle"><thead><tr><th>PID</th><th>Proses</th><th>RAM</th><th>RAM %</th><th>Status</th></tr></thead><tbody id="topMemoryRows"><tr><td colspan="5" class="text-center text-muted">Mengambil data proses…</td></tr></tbody></table></div></div></div>
+</div>
+
+<div class="card p-3 mt-3" id="temperatureCard" hidden><div class="fw-bold mb-2"><i class="fa-solid fa-temperature-half text-danger me-1"></i>Sensor suhu yang tersedia</div><div class="d-flex flex-wrap gap-2" id="temperatureRows"></div></div>
+
+<script>
+const MONITOR_API={{ url_for('api_monitor_komputer')|tojson }};
+let chartData=[];
+const esc=s=>String(s??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function pct(v){return v==null?'—':Number(v).toFixed(1)+'%'}
+function size(bytes){if(bytes==null)return '—';const u=['B','KB','MB','GB','TB'];let n=Number(bytes),i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return n.toFixed(i?1:0)+' '+u[i]}
+function rate(bytes){if(bytes==null)return '—';return size(bytes)+'/s'}
+function duration(sec){if(sec==null)return '—';sec=Math.floor(sec);const d=Math.floor(sec/86400),h=Math.floor(sec%86400/3600),m=Math.floor(sec%3600/60);return `${d} hari ${h} jam ${m} menit`}
+function setMeter(id,value){const v=Math.max(0,Math.min(100,Number(value)||0)),bar=document.getElementById(id+'Bar');bar.style.width=v+'%';bar.className='progress-bar '+(v>=90?'bg-danger':v>=75?'bg-warning':id==='memory'?'bg-info':'');}
+function renderProcesses(items,mode){if(!items?.length)return '<tr><td colspan="5" class="text-center text-muted">Data proses tidak tersedia.</td></tr>';return items.map(p=>`<tr><td>${p.pid}</td><td class="fw-semibold text-truncate" style="max-width:180px" title="${esc(p.name)}">${esc(p.name)}</td><td>${mode==='cpu'?Number(p.cpu_percent||0).toFixed(1)+'%':size(p.memory_bytes)}</td><td>${mode==='cpu'?size(p.memory_bytes):Number(p.memory_percent||0).toFixed(1)+'%'}</td><td><span class="badge text-bg-light">${esc(p.status)}</span></td></tr>`).join('')}
+function drawChart(){const c=document.getElementById('serverChart'),ctx=c.getContext('2d'),dpr=window.devicePixelRatio||1,w=c.clientWidth,h=190;c.width=w*dpr;c.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);const left=34,right=8,top=12,bottom=24,pw=w-left-right,ph=h-top-bottom;
+ ctx.font='10px sans-serif';ctx.strokeStyle='#cbd5e1';ctx.fillStyle='#64748b';for(let i=0;i<=4;i++){const y=top+ph*i/4;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(w-right,y);ctx.stroke();ctx.fillText((100-i*25)+'%',1,y+3)}
+ [['cpu','#2563eb'],['memory','#7c3aed']].forEach(([k,color])=>{ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=2;chartData.forEach((p,i)=>{const x=left+(chartData.length<2?0:i*pw/(chartData.length-1)),y=top+ph-(Number(p[k])||0)*ph/100;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke()});
+ ctx.fillStyle='#2563eb';ctx.fillRect(left, h-12, 10, 3);ctx.fillStyle='#475569';ctx.fillText('CPU',left+14,h-9);ctx.fillStyle='#7c3aed';ctx.fillRect(left+54,h-12,10,3);ctx.fillStyle='#475569';ctx.fillText('RAM',left+68,h-9);
+}
+function drawTrafficChart(){const c=document.getElementById('trafficChart'),ctx=c.getContext('2d'),dpr=window.devicePixelRatio||1,w=c.clientWidth,h=150;c.width=w*dpr;c.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);const left=48,right=8,top=10,bottom=24,pw=w-left-right,ph=h-top-bottom,max=Math.max(0.1,...chartData.map(p=>Math.max(Number(p.rx_mbps)||0,Number(p.tx_mbps)||0)))*1.15;
+ ctx.font='10px sans-serif';ctx.strokeStyle='#cbd5e1';ctx.fillStyle='#64748b';for(let i=0;i<=3;i++){const y=top+ph*i/3;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(w-right,y);ctx.stroke();ctx.fillText((max*(1-i/3)).toFixed(2),2,y+3)}
+ [['rx_mbps','#2563eb'],['tx_mbps','#10b981']].forEach(([k,color])=>{ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=2;chartData.forEach((p,i)=>{const x=left+(chartData.length<2?0:i*pw/(chartData.length-1)),y=top+ph-(Number(p[k])||0)*ph/max;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke()});ctx.fillStyle='#2563eb';ctx.fillRect(left,h-12,10,3);ctx.fillStyle='#475569';ctx.fillText('Masuk',left+14,h-9);ctx.fillStyle='#10b981';ctx.fillRect(left+62,h-12,10,3);ctx.fillStyle='#475569';ctx.fillText('Keluar',left+76,h-9);
+}
+async function refreshServer(){try{const r=await fetch(MONITOR_API,{headers:{Accept:'application/json'}});if(!r.ok)throw new Error('HTTP '+r.status);const d=await r.json();
+ document.getElementById('cpuValue').textContent=pct(d.cpu_percent);document.getElementById('memoryValue').textContent=pct(d.memory.percent);document.getElementById('memoryDetail').textContent=`${size(d.memory.used_bytes)} terpakai dari ${size(d.memory.total_bytes)}`;document.getElementById('diskValue').textContent=pct(d.disk.percent);document.getElementById('diskDetail').textContent=`${size(d.disk.used_bytes)} terpakai · ${size(d.disk.free_bytes)} bebas`;
+ setMeter('cpu',d.cpu_percent);setMeter('memory',d.memory.percent);setMeter('disk',d.disk.percent);document.getElementById('uptimeValue').textContent=duration(d.uptime_seconds);document.getElementById('hostnameValue').textContent=`${d.hostname} · ${d.ip} · ${d.platform}`;document.getElementById('sampleTime').textContent=d.sampled_at;
+ const cpu=d.cpu||{},freq=cpu.frequency_mhz==null?'frekuensi tidak tersedia':Number(cpu.frequency_mhz).toFixed(0)+' MHz';document.getElementById('cpuInfo').textContent=`${cpu.physical_count??'—'} core fisik · ${cpu.logical_count??'—'} logical · ${freq} · load average ${cpu.load_average?cpu.load_average.map(x=>Number(x).toFixed(2)).join(' / '):'tidak tersedia'}`;
+ document.getElementById('coreList').innerHTML=(d.cpu_cores||[]).map((v,i)=>`<div class="col-6 col-md-4"><div class="small d-flex justify-content-between"><span>Core ${i+1}</span><b>${pct(v)}</b></div><div class="progress" style="height:5px"><div class="progress-bar" style="width:${Math.max(0,Math.min(100,Number(v)||0))}%"></div></div></div>`).join('');
+ document.getElementById('swapValue').textContent=pct(d.swap.percent);document.getElementById('swapDetail').textContent=`${size(d.swap.used_bytes)} terpakai dari ${size(d.swap.total_bytes)} · bebas ${size(d.swap.free_bytes)}`;document.getElementById('swapBar').style.width=Math.max(0,Math.min(100,Number(d.swap.percent)||0))+'%';document.getElementById('processCount').textContent=d.process_count??'—';document.getElementById('processUpdated').textContent=d.processes_sampled_at||'—';
+ const nets=d.network||[],visibleNets=nets.filter(n=>!['lo','loopback'].includes(n.name.toLowerCase())),rx=visibleNets.reduce((a,n)=>a+(n.rx_bytes_sec||0),0),tx=visibleNets.reduce((a,n)=>a+(n.tx_bytes_sec||0),0);document.getElementById('rxRate').textContent=rate(rx);document.getElementById('txRate').textContent=rate(tx);document.getElementById('rxTotal').textContent=size(visibleNets.reduce((a,n)=>a+n.rx_bytes,0));document.getElementById('txTotal').textContent=size(visibleNets.reduce((a,n)=>a+n.tx_bytes,0));
+ document.getElementById('networkRows').innerHTML=nets.length?nets.map(n=>`<tr><td class="fw-semibold">${esc(n.name)}${n.speed_mbps?` <span class="small text-muted">${n.speed_mbps} Mbps</span>`:''}</td><td><span class="badge ${n.is_up?'text-bg-success':'text-bg-secondary'}">${n.is_up?'UP':'DOWN'}</span><div class="small text-muted">${esc((n.ip_addresses||[]).join(', ')||'tanpa IPv4')}</div></td><td>${size(n.rx_bytes)}<div class="small text-muted">${Number(n.rx_packets).toLocaleString('id-ID')} paket</div></td><td>${size(n.tx_bytes)}<div class="small text-muted">${Number(n.tx_packets).toLocaleString('id-ID')} paket</div></td><td class="text-primary fw-semibold">${rate(n.rx_bytes_sec)} <span class="small text-muted">(${n.rx_mbps.toFixed(3)} Mbps)</span></td><td class="text-success fw-semibold">${rate(n.tx_bytes_sec)} <span class="small text-muted">(${n.tx_mbps.toFixed(3)} Mbps)</span></td><td>${Number(n.rx_errors+n.tx_errors+n.rx_drops+n.tx_drops).toLocaleString('id-ID')}<div class="small text-muted">error/drop</div></td></tr>`).join(''):'<tr><td colspan="7" class="text-center text-muted">Statistik interface tidak tersedia pada sistem ini.</td></tr>';
+ document.getElementById('partitionRows').innerHTML=(d.partitions||[]).length?d.partitions.map(p=>`<tr><td class="fw-semibold">${esc(p.mountpoint)}</td><td>${esc(p.device)}</td><td>${esc(p.filesystem)}</td><td>${size(p.used_bytes)}</td><td>${size(p.free_bytes)}</td><td style="min-width:120px">${pct(p.percent)}<div class="progress" style="height:5px"><div class="progress-bar ${(p.percent||0)>=90?'bg-danger':(p.percent||0)>=75?'bg-warning':'bg-primary'}" style="width:${Math.max(0,Math.min(100,Number(p.percent)||0))}%"></div></div></td></tr>`).join(''):'<tr><td colspan="6" class="text-center text-muted">Partisi tidak tersedia.</td></tr>';
+ document.getElementById('diskIoRows').innerHTML=(d.disk_io||[]).length?d.disk_io.map(x=>`<tr><td class="fw-semibold">${esc(x.device)}</td><td>${size(x.read_bytes)} / ${size(x.write_bytes)}</td><td>${rate(x.read_bytes_sec)}</td><td>${rate(x.write_bytes_sec)}</td><td>${Number(x.read_count).toLocaleString('id-ID')} / ${Number(x.write_count).toLocaleString('id-ID')}</td><td>${x.read_time_ms??'—'} ms / ${x.write_time_ms??'—'} ms</td></tr>`).join(''):'<tr><td colspan="6" class="text-center text-muted">Statistik I/O disk tidak tersedia.</td></tr>';
+ document.getElementById('topCpuRows').innerHTML=renderProcesses(d.top_cpu_processes,'cpu');document.getElementById('topMemoryRows').innerHTML=renderProcesses(d.top_memory_processes,'memory');
+ if(d.temperatures?.length){document.getElementById('temperatureCard').hidden=false;document.getElementById('temperatureRows').innerHTML=d.temperatures.map(t=>`<span class="badge text-bg-light border p-2">${esc(t.label)}: ${t.current_c==null?'—':Number(t.current_c).toFixed(1)+' °C'}${t.high_c==null?'':` · tinggi ${Number(t.high_c).toFixed(0)}°`}</span>`).join('')}
+ if(d.history?.length){chartData=d.history.slice(-60);drawChart();drawTrafficChart()}
+ }catch(e){document.getElementById('sampleTime').textContent='Gagal mengambil metrik: '+e.message}}
+refreshServer();setInterval(refreshServer,3000);window.addEventListener('resize',()=>{drawChart();drawTrafficChart()});
+</script>
+{% endblock %}

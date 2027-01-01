@@ -1,13 +1,22 @@
+import calendar
 import io
 import json
 import os
+import platform
+import secrets
 import sqlite3
+import shutil
+import socket
 import tempfile
+import threading
+import time
 import zipfile
-from datetime import datetime
+from collections import deque
+from datetime import datetime, timedelta
 from functools import wraps
 
 import pandas as pd
+import psutil
 from flask import Flask, flash, jsonify, redirect, render_template, request, send_file, url_for, abort, session
 from flask_login import LoginManager, UserMixin, current_user, login_required, login_user, logout_user
 from flask_sqlalchemy import SQLAlchemy
@@ -21,12 +30,19 @@ app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'kunci-rahasia-kantor-20
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///database.db'
 app.config['UPLOAD_FOLDER'] = os.path.join('static', 'uploads')
 app.config['HASIL_KERJA_FOLDER'] = os.path.join('static', 'uploads', 'hasil_kerja')
+app.config['DISKUSI_UPLOAD_FOLDER'] = os.path.join('static', 'uploads', 'diskusi')
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024
 
 os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 os.makedirs(app.config['HASIL_KERJA_FOLDER'], exist_ok=True)
+os.makedirs(app.config['DISKUSI_UPLOAD_FOLDER'], exist_ok=True)
 
 db = SQLAlchemy(app)
+ticket_pic = db.Table(
+    'ticket_pic',
+    db.Column('tiket_id', db.Integer, db.ForeignKey('tiket_pekerjaan.id', ondelete='CASCADE'), primary_key=True),
+    db.Column('user_id', db.Integer, db.ForeignKey('user.id', ondelete='CASCADE'), primary_key=True),
+)
 login_manager = LoginManager(app)
 login_manager.login_view = 'login'
 
@@ -37,12 +53,29 @@ def handle_unauthorized():
         return jsonify({'error': 'Sesi login berakhir. Silakan masuk kembali.'}), 401
     return redirect(url_for('login'))
 
+
+@app.errorhandler(413)
+def handle_request_too_large(error):
+    if request.path == '/api/diskusi':
+        return jsonify({'error': 'Ukuran file maksimal 15 MB.'}), 413
+    return error
+
+
 OFFICE_LAT = float(os.environ.get('OFFICE_LAT', '-6.9175'))
 OFFICE_LNG = float(os.environ.get('OFFICE_LNG', '107.6191'))
 GUDANG_LOW_STOCK_THRESHOLD = int(os.environ.get('GUDANG_LOW_STOCK_THRESHOLD', '5'))
 SERVICE_OVERDUE_DAYS = int(os.environ.get('SERVICE_OVERDUE_DAYS', '7'))
 MONITOR_EMPLOYEE_ACCESS_KEY = 'monitor_employee_access'
+WO_TEMPLATE_KEY = 'wo_number_template'
+WO_COUNTER_KEY = 'wo_number_counter'
+WO_TEMPLATE_DEFAULT = 'WO/{nomor:04d}/{bulan}/{tahun}'
+_kunci_wo = threading.Lock()
 ALLOWED_BUKTI_EXT = {'png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf'}
+ALLOWED_DISKUSI_EXT = {
+    'png', 'jpg', 'jpeg', 'webp', 'gif', 'pdf', 'txt', 'csv',
+    'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx',
+}
+MAX_DISKUSI_FILE_BYTES = 15 * 1024 * 1024
 ALLOWED_AGENDA_LOKASI = {'Di Kantor', 'Di Luar'}
 
 
@@ -54,6 +87,8 @@ class User(UserMixin, db.Model):
     role = db.Column(db.String(20), nullable=False)
     last_seen_tiket = db.Column(db.DateTime, default=datetime.now, nullable=True)
     last_seen_request = db.Column(db.DateTime, default=datetime.now, nullable=True)
+    last_seen_upload = db.Column(db.DateTime, nullable=True)
+    tiket_ditugaskan = db.relationship('TiketPekerjaan', secondary=ticket_pic, back_populates='assigned_users')
 
 
 class AppSetting(db.Model):
@@ -71,6 +106,126 @@ class Inventory(db.Model):
     lokasi = db.Column(db.String(150), nullable=True)
     gambar = db.Column(db.String(200), nullable=True)
     tanggal_input = db.Column(db.DateTime, default=datetime.now)
+
+
+class PerangkatLogin(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='CASCADE'), nullable=False)
+    perangkat = db.Column(db.String(100), nullable=False)
+    user_agent = db.Column(db.String(300), nullable=True)
+    ip_address = db.Column(db.String(50), nullable=True)
+    waktu = db.Column(db.DateTime, default=datetime.now, nullable=False)
+    last_seen = db.Column(db.DateTime, default=datetime.now, nullable=True)
+    # token acak: id SQLite bisa dipakai ulang, jadi tidak aman untuk menandai sesi
+    token = db.Column(db.String(32), default=lambda: secrets.token_hex(16), nullable=True)
+    user = db.relationship('User')
+
+
+def nama_perangkat(ua):
+    ua = (ua or '').lower()
+    sistem = next((n for k, n in [('android', 'HP/Tablet Android'), ('iphone', 'iPhone'), ('ipad', 'iPad'),
+                                  ('windows', 'Komputer Windows'), ('mac os', 'Komputer Mac'),
+                                  ('linux', 'Komputer Linux')] if k in ua), None)
+    browser = next((n for k, n in [('edg', 'Edge'), ('opr', 'Opera'), ('samsungbrowser', 'Samsung Internet'),
+                                   ('firefox', 'Firefox'), ('fxios', 'Firefox'), ('crios', 'Chrome'),
+                                   ('chrome', 'Chrome'), ('safari', 'Safari')] if k in ua), None)
+    return f"{sistem or 'Perangkat lain'} - {browser or 'Aplikasi'}"
+
+
+def catat_perangkat(user):
+    ua = request.headers.get('User-Agent', '')[:300]
+    hapus_perangkat()
+    PerangkatLogin.query.filter(PerangkatLogin.last_seen < datetime.now() - timedelta(days=30)).delete()
+    data = PerangkatLogin(user_id=user.id, perangkat=nama_perangkat(ua),
+                          user_agent=ua, ip_address=request.remote_addr)
+    db.session.add(data)
+    db.session.commit()
+    session['perangkat_token'] = data.token
+
+
+def hapus_perangkat():
+    lama = session.pop('perangkat_token', None)
+    if lama:
+        PerangkatLogin.query.filter_by(token=lama).delete()
+        db.session.commit()
+
+
+@app.before_request
+def tandai_online():
+    if request.endpoint in ('static', 'logout') or not current_user.is_authenticated:
+        return
+    token = session.get('perangkat_token')
+    if not token:
+        # sesi dari sebelum fitur ini dipasang
+        catat_perangkat(current_user)
+        return
+    data = PerangkatLogin.query.filter_by(token=token, user_id=current_user.id).first()
+    if not data:
+        # sesi sudah dikeluarkan dari perangkat lain
+        session.pop('perangkat_token', None)
+        logout_user()
+        return handle_unauthorized()
+    if not data.last_seen or datetime.now() - data.last_seen > timedelta(seconds=30):
+        data.last_seen = datetime.now()
+        data.ip_address = request.remote_addr
+        db.session.commit()
+
+
+class RiwayatLogin(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='CASCADE'), nullable=False)
+    perangkat = db.Column(db.String(100), nullable=False)
+    ip_address = db.Column(db.String(50), nullable=True)
+    lain = db.Column(db.Boolean, default=False, nullable=False)
+    dibaca = db.Column(db.Boolean, default=False, nullable=False)  # oleh admin
+    dibaca_user = db.Column(db.Boolean, default=False, nullable=False)  # oleh pemilik akun
+    waktu = db.Column(db.DateTime, default=datetime.now, nullable=False)
+    user = db.relationship('User')
+
+
+def catat_riwayat_login(user):
+    perangkat = nama_perangkat(request.headers.get('User-Agent'))
+    lama = RiwayatLogin.query.filter_by(user_id=user.id)
+    # "lain" = user sudah pernah login, tetapi belum dengan kombinasi perangkat + IP ini
+    lain = bool(lama.first()) and not lama.filter_by(perangkat=perangkat, ip_address=request.remote_addr).first()
+    db.session.add(RiwayatLogin(user_id=user.id, perangkat=perangkat,
+                                ip_address=request.remote_addr, lain=lain))
+    db.session.commit()
+
+
+def peringatan_login_saya():
+    # login akun sendiri dari perangkat/IP lain, selain yang sedang dipakai sekarang
+    perangkat = nama_perangkat(request.headers.get('User-Agent'))
+    return RiwayatLogin.query.filter(
+        RiwayatLogin.user_id == current_user.id,
+        RiwayatLogin.lain.is_(True),
+        RiwayatLogin.dibaca_user.is_(False),
+        or_(RiwayatLogin.perangkat != perangkat,
+            RiwayatLogin.ip_address.is_distinct_from(request.remote_addr)),
+    ).order_by(RiwayatLogin.id.desc())
+
+
+class BarangKeluar(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    keperluan = db.Column(db.String(255), nullable=False)
+    jam_keluar = db.Column(db.DateTime, default=datetime.now, nullable=False)
+    jam_kembali = db.Column(db.DateTime, nullable=True)
+    user = db.relationship('User')
+    items = db.relationship('BarangKeluarItem', cascade='all, delete-orphan')
+
+
+class BarangKeluarItem(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    barang_keluar_id = db.Column(db.Integer, db.ForeignKey('barang_keluar.id'), nullable=False)
+    inventory_id = db.Column(db.Integer, db.ForeignKey('inventory.id'), nullable=False)
+    jumlah = db.Column(db.Integer, nullable=False)
+    jumlah_kembali = db.Column(db.Integer, default=0, nullable=False)
+    barang = db.relationship('Inventory')
+
+    @property
+    def sisa(self):
+        return self.jumlah - (self.jumlah_kembali or 0)
 
 
 class TransaksiGudang(db.Model):
@@ -199,6 +354,33 @@ class BeritaAcara(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     nomor_ba = db.Column(db.String(80), nullable=False)
+    no_wo = db.Column(db.String(80), nullable=True)
+    customer = db.Column(db.String(150), nullable=True)
+    tanggal_pembuatan = db.Column(db.String(20), nullable=True)
+    kawasan = db.Column(db.String(150), nullable=True)
+    produk_mesin = db.Column(db.String(150), nullable=True)
+    jenis_industri = db.Column(db.String(150), nullable=True)
+    subjek_json = db.Column(db.Text, nullable=True)
+    subjek_lainnya = db.Column(db.String(200), nullable=True)
+    tanggal_pengajuan = db.Column(db.String(20), nullable=True)
+    tanggal_pelaksanaan = db.Column(db.String(20), nullable=True)
+    nama_diajukan = db.Column(db.String(120), nullable=True)
+    jabatan_diajukan = db.Column(db.String(120), nullable=True)
+    ttd_diajukan = db.Column(db.Text, nullable=True)
+    cap_diajukan = db.Column(db.Boolean, default=False, nullable=False)
+    nama_disetujui = db.Column(db.String(120), nullable=True)
+    jabatan_disetujui = db.Column(db.String(120), nullable=True)
+    ttd_disetujui = db.Column(db.Text, nullable=True)
+    cap_disetujui = db.Column(db.Boolean, default=False, nullable=False)
+    nama_diterima = db.Column(db.String(120), nullable=True)
+    jabatan_diterima = db.Column(db.String(120), nullable=True)
+    ttd_diterima = db.Column(db.Text, nullable=True)
+    cap_diterima = db.Column(db.Boolean, default=False, nullable=False)
+    nama_dikerjakan = db.Column(db.String(120), nullable=True)
+    jabatan_dikerjakan = db.Column(db.String(120), nullable=True)
+    ttd_dikerjakan = db.Column(db.Text, nullable=True)
+    cap_dikerjakan = db.Column(db.Boolean, default=False, nullable=False)
+    opasitas_cap = db.Column(db.Integer, default=28, nullable=False)
     judul = db.Column(db.String(200), nullable=False)
     jenis_ba = db.Column(db.String(60), default='Pekerjaan / Instalasi')
     tanggal = db.Column(db.String(20), nullable=False)
@@ -248,6 +430,7 @@ class TiketPekerjaan(db.Model):
     dibuat_pada = db.Column(db.DateTime, default=datetime.now)
     diubah_pada = db.Column(db.DateTime, default=datetime.now, onupdate=datetime.now)
     assigned_to = db.relationship('User', foreign_keys=[assigned_to_id])
+    assigned_users = db.relationship('User', secondary=ticket_pic, back_populates='tiket_ditugaskan', lazy='selectin')
     created_by = db.relationship('User', foreign_keys=[created_by_id])
 
     @property
@@ -289,6 +472,34 @@ class HasilKerja(db.Model):
         if b < 1024 * 1024:
             return f'{b / 1024:.1f} KB'
         return f'{b / (1024 * 1024):.2f} MB'
+
+
+class DiskusiMessage(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='CASCADE'), nullable=False)
+    nama_pengirim = db.Column(db.String(100), nullable=False)
+    isi = db.Column(db.Text, nullable=False)
+    dibuat_pada = db.Column(db.DateTime, default=datetime.now, nullable=False)
+    user = db.relationship('User', backref='diskusi_messages')
+    attachment = db.relationship(
+        'DiskusiAttachment',
+        backref='message',
+        uselist=False,
+        cascade='all, delete-orphan',
+    )
+
+
+class DiskusiAttachment(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    message_id = db.Column(
+        db.Integer,
+        db.ForeignKey('diskusi_message.id', ondelete='CASCADE'),
+        nullable=False,
+        unique=True,
+    )
+    nama_asli = db.Column(db.String(255), nullable=False)
+    nama_simpan = db.Column(db.String(255), nullable=False, unique=True)
+    ukuran_bytes = db.Column(db.Integer, nullable=False)
 
 
 class ActivityLog(db.Model):
@@ -663,7 +874,7 @@ def hitung_tiket_deadline_alerts(days=3, monitor_only=False):
                 'overdue': sisa_hari < 0,
                 'prioritas': t.prioritas,
                 'status': t.status,
-                'pic': t.assigned_to.nama_lengkap if t.assigned_to else '-',
+                'pic': 'Semua Karyawan' if t.pic_semua else ', '.join(u.nama_lengkap for u in t.assigned_users) or '-',
             })
     alerts.sort(key=lambda x: x['sisa_hari'])
     return alerts
@@ -772,12 +983,22 @@ def ensure_berita_acara_columns():
     if not cols:
         return
     changed = False
-    if 'diubah_pada' not in cols:
-        db.session.execute(text('ALTER TABLE berita_acara ADD COLUMN diubah_pada DATETIME'))
-        changed = True
-    if 'diubah_oleh' not in cols:
-        db.session.execute(text('ALTER TABLE berita_acara ADD COLUMN diubah_oleh VARCHAR(100)'))
-        changed = True
+    kolom_baru = {
+        'diubah_pada': 'DATETIME', 'diubah_oleh': 'VARCHAR(100)',
+        'no_wo': 'VARCHAR(80)', 'customer': 'VARCHAR(150)', 'tanggal_pembuatan': 'VARCHAR(20)',
+        'kawasan': 'VARCHAR(150)', 'produk_mesin': 'VARCHAR(150)', 'jenis_industri': 'VARCHAR(150)',
+        'subjek_json': 'TEXT', 'subjek_lainnya': 'VARCHAR(200)',
+        'tanggal_pengajuan': 'VARCHAR(20)', 'tanggal_pelaksanaan': 'VARCHAR(20)',
+        'nama_diajukan': 'VARCHAR(120)', 'jabatan_diajukan': 'VARCHAR(120)', 'ttd_diajukan': 'TEXT', 'cap_diajukan': 'BOOLEAN NOT NULL DEFAULT 0',
+        'nama_disetujui': 'VARCHAR(120)', 'jabatan_disetujui': 'VARCHAR(120)', 'ttd_disetujui': 'TEXT', 'cap_disetujui': 'BOOLEAN NOT NULL DEFAULT 0',
+        'nama_diterima': 'VARCHAR(120)', 'jabatan_diterima': 'VARCHAR(120)', 'ttd_diterima': 'TEXT', 'cap_diterima': 'BOOLEAN NOT NULL DEFAULT 0',
+        'nama_dikerjakan': 'VARCHAR(120)', 'jabatan_dikerjakan': 'VARCHAR(120)', 'ttd_dikerjakan': 'TEXT', 'cap_dikerjakan': 'BOOLEAN NOT NULL DEFAULT 0',
+        'opasitas_cap': 'INTEGER NOT NULL DEFAULT 28',
+    }
+    for nama, tipe in kolom_baru.items():
+        if nama not in cols:
+            db.session.execute(text(f'ALTER TABLE berita_acara ADD COLUMN {nama} {tipe}'))
+            changed = True
     if changed:
         db.session.commit()
 
@@ -795,10 +1016,46 @@ def ensure_tiket_columns():
         db.session.commit()
 
 
+def ensure_tiket_pic_rows():
+    # Jaga agar tiket lama dengan PIC tunggal tetap terbaca sebagai tiket multi-PIC.
+    db.session.execute(text(
+        'INSERT OR IGNORE INTO ticket_pic (tiket_id, user_id) '
+        'SELECT id, assigned_to_id FROM tiket_pekerjaan '
+        'WHERE assigned_to_id IS NOT NULL AND COALESCE(pic_semua, 0) = 0'
+    ))
+    db.session.commit()
+
+
 def ensure_inventory_columns():
     cols = [row[1] for row in db.session.execute(text('PRAGMA table_info(inventory)')).fetchall()]
     if cols and 'lokasi' not in cols:
         db.session.execute(text('ALTER TABLE inventory ADD COLUMN lokasi VARCHAR(150)'))
+        db.session.commit()
+
+
+def ensure_barang_keluar_columns():
+    cols = [row[1] for row in db.session.execute(text('PRAGMA table_info(barang_keluar_item)')).fetchall()]
+    if cols and 'jumlah_kembali' not in cols:
+        db.session.execute(text('ALTER TABLE barang_keluar_item ADD COLUMN jumlah_kembali INTEGER NOT NULL DEFAULT 0'))
+        db.session.execute(text('UPDATE barang_keluar_item SET jumlah_kembali = jumlah WHERE barang_keluar_id IN '
+                                '(SELECT id FROM barang_keluar WHERE jam_kembali IS NOT NULL)'))
+        db.session.commit()
+
+
+def ensure_perangkat_columns():
+    cols = [row[1] for row in db.session.execute(text('PRAGMA table_info(perangkat_login)')).fetchall()]
+    if cols and 'last_seen' not in cols:
+        db.session.execute(text('ALTER TABLE perangkat_login ADD COLUMN last_seen DATETIME'))
+        db.session.commit()
+    if cols and 'token' not in cols:
+        db.session.execute(text('ALTER TABLE perangkat_login ADD COLUMN token VARCHAR(32)'))
+        db.session.commit()
+
+
+def ensure_riwayat_columns():
+    cols = [row[1] for row in db.session.execute(text('PRAGMA table_info(riwayat_login)')).fetchall()]
+    if cols and 'dibaca_user' not in cols:
+        db.session.execute(text('ALTER TABLE riwayat_login ADD COLUMN dibaca_user BOOLEAN NOT NULL DEFAULT 0'))
         db.session.commit()
 
 
@@ -812,6 +1069,10 @@ def ensure_user_notif_columns():
         changed = True
     if 'last_seen_request' not in cols:
         db.session.execute(text('ALTER TABLE user ADD COLUMN last_seen_request DATETIME'))
+        changed = True
+
+    if 'last_seen_upload' not in cols:
+        db.session.execute(text('ALTER TABLE user ADD COLUMN last_seen_upload DATETIME'))
         changed = True
 
     now = datetime.now()
@@ -840,9 +1101,25 @@ def inject_notifications():
     if current_user.role == 'superadmin':
         req_pending = RequestBarang.query.filter_by(status='Menunggu ACC').count()
         srv_baru = ServiceBarang.query.filter_by(status='Masuk').count()
-        upload_baru = HasilKerja.query.filter(HasilKerja.waktu_upload >= start_today).count()
+        # hanya upload hari ini yang belum dibuka admin
+        batas_upload = max(start_today, current_user.last_seen_upload or start_today)
+        upload_baru = HasilKerja.query.filter(HasilKerja.waktu_upload > batas_upload).count()
         gudang_baru = TransaksiGudang.query.filter(TransaksiGudang.tanggal >= start_today).count()
 
+        keluar = BarangKeluar.query.filter(BarangKeluar.jam_kembali.is_(None)).order_by(BarangKeluar.id.desc()).all()
+        if keluar:
+            terbaru = keluar[0]
+            notif_items.append({'label': f'Barang Belum Kembali (terbaru: {terbaru.user.nama_lengkap}, {terbaru.jam_keluar:%H:%M})',
+                                'count': len(keluar), 'icon': 'fa-right-from-bracket', 'color': 'warning', 'url': url_for('barang_keluar')})
+        belum_dibaca = (RiwayatLogin.query.join(User, User.id == RiwayatLogin.user_id)
+                        .filter(RiwayatLogin.dibaca.is_(False), RiwayatLogin.user_id != current_user.id))
+        for lain, judul, ikon, warna in [(True, 'Login Perangkat/IP Lain', 'fa-triangle-exclamation', 'danger'),
+                                         (False, 'User Login', 'fa-right-to-bracket', 'info')]:
+            q = belum_dibaca.filter(RiwayatLogin.lain.is_(lain))
+            terbaru = q.order_by(RiwayatLogin.id.desc()).first()
+            if terbaru:
+                notif_items.append({'label': f'{judul}: {terbaru.user.nama_lengkap} ({terbaru.waktu:%H:%M}, {terbaru.ip_address})',
+                                    'count': q.count(), 'icon': ikon, 'color': warna, 'url': url_for('perangkat_login')})
         if req_pending > 0:
             notif_items.append({'label': 'Request Barang Baru', 'count': req_pending, 'icon': 'fa-clipboard-check', 'color': 'warning', 'url': url_for('request_barang')})
         if srv_baru > 0:
@@ -856,7 +1133,9 @@ def inject_notifications():
         tiket_aktif = 0
         if current_user.last_seen_tiket:
             tiket_aktif = TiketPekerjaan.query.filter(
-                (TiketPekerjaan.assigned_to_id == current_user.id) | (TiketPekerjaan.pic_semua.is_(True)),
+                (TiketPekerjaan.assigned_to_id == current_user.id)
+                | TiketPekerjaan.assigned_users.any(User.id == current_user.id)
+                | (TiketPekerjaan.pic_semua.is_(True)),
                 TiketPekerjaan.diubah_pada > current_user.last_seen_tiket,
             ).count()
 
@@ -873,6 +1152,12 @@ def inject_notifications():
         if req_acc > 0:
             notif_items.append({'label': 'Request Barang Di-ACC', 'count': req_acc, 'icon': 'fa-circle-check', 'color': 'success', 'url': url_for('request_barang')})
         total_req_pending = RequestBarang.query.filter_by(user_id=current_user.id, status='Menunggu ACC').count()
+
+    saya = peringatan_login_saya()
+    terbaru = saya.first()
+    if terbaru:
+        notif_items.insert(0, {'label': f'Akun Anda login di perangkat baru: {terbaru.perangkat} ({terbaru.waktu:%H:%M}, {terbaru.ip_address})',
+                               'count': saya.count(), 'icon': 'fa-shield-halved', 'color': 'danger', 'url': url_for('perangkat_login')})
 
     return {
         'notif_items': notif_items,
@@ -902,6 +1187,127 @@ def api_notifikasi():
     return response
 
 
+@app.route('/diskusi')
+@login_required
+def ruang_diskusi():
+    messages = DiskusiMessage.query.order_by(
+        DiskusiMessage.id.asc()
+    ).limit(500).all()
+    return render_template('diskusi.html', messages=messages)
+
+
+def data_pesan_diskusi(message):
+    return {
+        'id': message.id,
+        'nama_pengirim': message.nama_pengirim,
+        'isi': message.isi,
+        'waktu': message.dibuat_pada.strftime('%d-%m-%Y %H:%M'),
+        'milik_saya': message.user_id == current_user.id,
+        'lampiran': ({
+            'nama': message.attachment.nama_asli,
+            'url': url_for('unduh_lampiran_diskusi', attachment_id=message.attachment.id),
+        } if message.attachment else None),
+    }
+
+
+@app.route('/api/diskusi', methods=['GET', 'POST'])
+@login_required
+def api_ruang_diskusi():
+    if request.method == 'POST':
+        if request.is_json:
+            data = request.get_json(silent=True) or {}
+            isi = str(data.get('isi') or '').strip()
+            lampiran = None
+        else:
+            isi = (request.form.get('isi') or '').strip()
+            lampiran = request.files.get('lampiran')
+            if lampiran and not lampiran.filename:
+                lampiran = None
+
+        if not isi and not lampiran:
+            return jsonify({'error': 'Pesan tidak boleh kosong.'}), 400
+        if len(isi) > 2000:
+            return jsonify({'error': 'Pesan maksimal 2.000 karakter.'}), 400
+
+        attachment_data = None
+        if lampiran:
+            nama_asli = secure_filename(lampiran.filename)
+            ekstensi = nama_asli.rsplit('.', 1)[-1].lower() if '.' in nama_asli else ''
+            if not nama_asli or ekstensi not in ALLOWED_DISKUSI_EXT:
+                return jsonify({'error': 'Jenis file tidak didukung.'}), 400
+
+            lampiran.stream.seek(0, os.SEEK_END)
+            ukuran = lampiran.stream.tell()
+            lampiran.stream.seek(0)
+            if ukuran > MAX_DISKUSI_FILE_BYTES:
+                return jsonify({'error': 'Ukuran file maksimal 15 MB.'}), 400
+
+            nama_dasar, ext = os.path.splitext(nama_asli)
+            nama_asli = f'{nama_dasar[:200]}{ext}'
+            nama_simpan = f'{secrets.token_hex(16)}.{ekstensi}'
+            attachment_data = {
+                'nama_asli': nama_asli,
+                'nama_simpan': nama_simpan,
+                'ukuran_bytes': ukuran,
+                'path': os.path.join(app.config['DISKUSI_UPLOAD_FOLDER'], nama_simpan),
+                'file': lampiran,
+            }
+
+        pesan = DiskusiMessage(
+            user_id=current_user.id,
+            nama_pengirim=current_user.nama_lengkap,
+            isi=isi,
+        )
+        db.session.add(pesan)
+        if attachment_data:
+            pesan.attachment = DiskusiAttachment(
+                nama_asli=attachment_data['nama_asli'],
+                nama_simpan=attachment_data['nama_simpan'],
+                ukuran_bytes=attachment_data['ukuran_bytes'],
+            )
+        try:
+            if attachment_data:
+                attachment_data['file'].save(attachment_data['path'])
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            if attachment_data and os.path.exists(attachment_data['path']):
+                os.remove(attachment_data['path'])
+            raise
+        catat_log('Diskusi', 'Kirim Pesan', isi[:500])
+        return jsonify({'message': data_pesan_diskusi(pesan)}), 201
+
+    after_id_raw = (request.args.get('after_id') or '0').strip()
+    try:
+        after_id = max(0, int(after_id_raw))
+    except ValueError:
+        after_id = 0
+
+    messages = DiskusiMessage.query.filter(
+        DiskusiMessage.id > after_id
+    ).order_by(DiskusiMessage.id.asc()).limit(100).all()
+    response = jsonify({
+        'messages': [data_pesan_diskusi(message) for message in messages]
+    })
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.route('/diskusi/lampiran/<int:attachment_id>')
+@login_required
+def unduh_lampiran_diskusi(attachment_id):
+    attachment = db.get_or_404(DiskusiAttachment, attachment_id)
+    filepath = os.path.join(app.config['DISKUSI_UPLOAD_FOLDER'], attachment.nama_simpan)
+    if not os.path.isfile(filepath):
+        abort(404)
+    return send_file(
+        filepath,
+        as_attachment=True,
+        download_name=attachment.nama_asli,
+        mimetype='application/octet-stream',
+    )
+
+
 @app.route('/', methods=['GET', 'POST'])
 @app.route('/login', methods=['GET', 'POST'])
 def login():
@@ -913,6 +1319,8 @@ def login():
         user = User.query.filter_by(username=username).first()
         if user and check_password_hash(user.password, password):
             login_user(user)
+            catat_perangkat(user)
+            catat_riwayat_login(user)
             catat_log('Auth', 'Login', f'{user.nama_lengkap} berhasil login ke sistem', user=user)
             return redirect(url_for('dashboard'))
         flash('Username atau password salah!', 'danger')
@@ -934,6 +1342,8 @@ def api_login():
         return jsonify({'error': 'Username atau password salah.'}), 401
 
     login_user(user)
+    catat_perangkat(user)
+    catat_riwayat_login(user)
     catat_log('Auth', 'Login', f'{user.nama_lengkap} berhasil login ke aplikasi', user=user)
     return jsonify({
         'authenticated': True,
@@ -1049,6 +1459,7 @@ def api_mobile_module(module):
         else:
             query = TiketPekerjaan.query.filter(
                 (TiketPekerjaan.assigned_to_id == current_user.id)
+                | TiketPekerjaan.assigned_users.any(User.id == current_user.id)
                 | (TiketPekerjaan.created_by_id == current_user.id)
                 | (TiketPekerjaan.pic_semua.is_(True))
             )
@@ -1067,19 +1478,10 @@ def api_mobile_module(module):
                 lokasi=record.lokasi or '',
                 deadline=record.deadline or '',
                 catatan_progress=record.catatan_progress or '',
-                assigned_to_id=(
-                    'ALL'
-                    if record.pic_semua
-                    else str(record.assigned_to_id or '')
-                ),
+                assigned_to_id=('ALL' if record.pic_semua else str(record.assigned_to_id or '')),
+                assigned_to_ids=(['ALL'] if record.pic_semua else [str(u.id) for u in record.assigned_users]),
                 form_status=record.status or 'Open',
-                assigned_to=(
-                    'Semua'
-                    if record.pic_semua
-                    else record.assigned_to.nama_lengkap
-                    if record.assigned_to
-                    else '-'
-                ),
+                assigned_to=('Semua Karyawan' if record.pic_semua else ', '.join(u.nama_lengkap for u in record.assigned_users) or '-'),
                 durasi=record.durasi_teks,
             ))
     elif module == 'gudang':
@@ -1150,7 +1552,7 @@ def api_mobile_module(module):
         for record in query.order_by(BeritaAcara.id.desc()).limit(500):
             rows.append(mobile_item(
                 record.id,
-                f'{record.nomor_ba} · {record.judul}',
+                f'{record.no_wo or record.nomor_ba} · {record.judul}',
                 f'{record.tanggal} · {record.kota}',
                 record.status,
                 lokasi=record.lokasi_lapangan,
@@ -1226,6 +1628,7 @@ def api_mobile_module(module):
 @app.route('/logout')
 @login_required
 def logout():
+    hapus_perangkat()
     catat_log('Auth', 'Logout', f'{current_user.nama_lengkap} keluar dari sistem')
     logout_user()
     return redirect(url_for('login'))
@@ -1302,8 +1705,13 @@ def dashboard():
         admin_alerts = None
         total_request_pending = RequestBarang.query.filter_by(user_id=current_user.id, status='Menunggu ACC').count()
 
+    q_keluar = BarangKeluar.query.filter(BarangKeluar.jam_kembali.is_(None))
+    if current_user.role != 'superadmin':
+        q_keluar = q_keluar.filter(BarangKeluar.user_id == current_user.id)
+
     return render_template(
         'dashboard.html',
+        barang_keluar_aktif=q_keluar.order_by(BarangKeluar.id.desc()).all(),
         total_inv=total_inv,
         total_gudang=total_gudang,
         total_service_aktif=total_service_aktif,
@@ -1313,6 +1721,15 @@ def dashboard():
         total_request_pending=total_request_pending,
         dashboard_stats=dashboard_stats,
     )
+
+
+def buat_kode_barang():
+    nomor = [0]
+    for (kode,) in db.session.query(Inventory.kode_barang).filter(Inventory.kode_barang.like('INV-%')):
+        angka = kode[4:]
+        if angka.isdecimal():
+            nomor.append(int(angka))
+    return f'INV-{max(nomor) + 1:04d}'
 
 
 @app.route('/inventory', methods=['GET', 'POST'])
@@ -1331,7 +1748,7 @@ def inventory():
                 flash('Barang inventory tidak ditemukan.', 'danger')
                 return redirect(url_for('inventory'))
 
-            kode = (request.form.get('kode_barang') or '').strip()
+            kode = item.kode_barang
             nama = (request.form.get('nama_barang') or '').strip()
             kategori = (request.form.get('kategori') or '').strip()
             kondisi = (request.form.get('kondisi') or '').strip()
@@ -1341,19 +1758,10 @@ def inventory():
                 flash('Jumlah barang harus berupa angka nol atau lebih.', 'danger')
                 return redirect(url_for('inventory'))
 
-            if not kode or not nama or not kategori or not kondisi or jumlah < 0:
+            if not nama or not kategori or not kondisi or jumlah < 0:
                 flash('Lengkapi seluruh data barang dan pastikan jumlah tidak negatif.', 'danger')
                 return redirect(url_for('inventory'))
 
-            kode_dipakai = Inventory.query.filter(
-                Inventory.kode_barang == kode,
-                Inventory.id != item.id,
-            ).first()
-            if kode_dipakai:
-                flash(f'Kode barang "{kode}" sudah digunakan.', 'danger')
-                return redirect(url_for('inventory'))
-
-            item.kode_barang = kode
             item.nama_barang = nama
             item.kategori = kategori
             item.jumlah = jumlah
@@ -1363,12 +1771,7 @@ def inventory():
             if gambar_baru:
                 item.gambar = gambar_baru
 
-            try:
-                db.session.commit()
-            except IntegrityError:
-                db.session.rollback()
-                flash(f'Kode barang "{kode}" sudah digunakan.', 'danger')
-                return redirect(url_for('inventory'))
+            db.session.commit()
 
             catat_log('Inventory', 'Edit Barang', f'Memperbarui barang {nama} (kode: {kode}, jumlah: {jumlah}, kondisi: {kondisi})')
             flash('Barang inventory berhasil diperbarui!', 'success')
@@ -1378,7 +1781,7 @@ def inventory():
             flash('Aksi inventory tidak dikenali.', 'danger')
             return redirect(url_for('inventory'))
 
-        kode = (request.form.get('kode_barang') or '').strip()
+        kode = buat_kode_barang()
         nama = (request.form.get('nama_barang') or '').strip()
         kategori = (request.form.get('kategori') or '').strip()
         jumlah = int(request.form.get('jumlah') or 0)
@@ -1404,6 +1807,223 @@ def inventory():
     tgl_dari, tgl_sampai = get_date_range_args()
     items = apply_date_filter_dt(Inventory.query, Inventory.tanggal_input, tgl_dari, tgl_sampai).order_by(Inventory.id.desc()).all()
     return render_template('inventory.html', items=items, tgl_dari=tgl_dari, tgl_sampai=tgl_sampai)
+
+
+@app.route('/inventory/cetak-barcode')
+@login_required
+@admin_required
+def cetak_barcode():
+    ids = [int(x) for x in request.args.get('ids', '').split(',') if x.isdigit()]
+    query = Inventory.query
+    if ids:
+        query = query.filter(Inventory.id.in_(ids))
+    else:
+        tgl_dari, tgl_sampai = get_date_range_args()
+        query = apply_date_filter_dt(query, Inventory.tanggal_input, tgl_dari, tgl_sampai)
+    items = [
+        {'kode': i.kode_barang, 'nama': i.nama_barang, 'jumlah': i.jumlah}
+        for i in query.order_by(Inventory.id.desc()).all()
+    ]
+    return render_template('cetak_barcode.html', items=items)
+
+
+def hitung_barang_di_luar():
+    rows = (db.session.query(BarangKeluarItem.inventory_id, db.func.sum(BarangKeluarItem.jumlah - BarangKeluarItem.jumlah_kembali))
+            .join(BarangKeluar, BarangKeluar.id == BarangKeluarItem.barang_keluar_id)
+            .filter(BarangKeluar.jam_kembali.is_(None))
+            .group_by(BarangKeluarItem.inventory_id).all())
+    return dict(rows)
+
+
+@app.route('/inventory/keluar', methods=['GET', 'POST'])
+@login_required
+def barang_keluar():
+    di_luar = hitung_barang_di_luar()
+    if request.method == 'POST':
+        keperluan = (request.form.get('keperluan') or '').strip()
+        diminta = {}
+        for item_id, jumlah in zip(request.form.getlist('item_id'), request.form.getlist('jumlah')):
+            if not item_id.isdecimal() or not jumlah.isdecimal() or int(jumlah) < 1:
+                diminta = {}
+                break
+            diminta[int(item_id)] = diminta.get(int(item_id), 0) + int(jumlah)
+
+        if not keperluan or not diminta:
+            flash('Isi keperluan, pilih barang, dan isi jumlah minimal 1.', 'danger')
+            return redirect(url_for('barang_keluar'))
+
+        for item_id, jumlah in diminta.items():
+            barang = db.session.get(Inventory, item_id)
+            tersedia = barang.jumlah - di_luar.get(item_id, 0) if barang else 0
+            if jumlah > tersedia:
+                nama = barang.nama_barang if barang else 'Barang'
+                flash(f'{nama}: jumlah tersedia hanya {max(tersedia, 0)}.', 'danger')
+                return redirect(url_for('barang_keluar'))
+
+        data = BarangKeluar(user_id=current_user.id, keperluan=keperluan)
+        data.items = [BarangKeluarItem(inventory_id=k, jumlah=v) for k, v in diminta.items()]
+        db.session.add(data)
+        db.session.commit()
+        catat_log('Inventory', 'Barang Keluar', f'Membawa keluar {sum(diminta.values())} barang: {keperluan}')
+        flash('Barang keluar berhasil dicatat.', 'success')
+        return redirect(url_for('barang_keluar'))
+
+    query = BarangKeluar.query
+    if current_user.role != 'superadmin':
+        query = query.filter_by(user_id=current_user.id)
+    pilihan = [
+        (b, b.jumlah - di_luar.get(b.id, 0))
+        for b in Inventory.query.order_by(Inventory.nama_barang).all()
+        if b.jumlah - di_luar.get(b.id, 0) > 0
+    ]
+    riwayat = query.order_by(BarangKeluar.id.desc()).all()
+    dipinjam = {}
+    for r in riwayat:
+        for d in r.items:
+            if not r.jam_kembali and d.sisa > 0:
+                baris = dipinjam.setdefault(d.inventory_id, {
+                    'id': d.inventory_id, 'kode': d.barang.kode_barang, 'nama': d.barang.nama_barang, 'maks': 0})
+                baris['maks'] += d.sisa
+    tersedia = [{'id': b.id, 'kode': b.kode_barang, 'nama': b.nama_barang, 'maks': n} for b, n in pilihan]
+    return render_template('barang_keluar.html', tersedia=tersedia,
+                           dipinjam=list(dipinjam.values()), riwayat=riwayat)
+
+
+@app.route('/inventory/keluar/scan-kembali', methods=['POST'])
+@login_required
+def scan_kembali():
+    total = 0
+    for item_id, jumlah in zip(request.form.getlist('item_id'), request.form.getlist('jumlah')):
+        if not item_id.isdecimal() or not jumlah.isdecimal():
+            continue
+        query = (BarangKeluarItem.query.join(BarangKeluar, BarangKeluar.id == BarangKeluarItem.barang_keluar_id)
+                 .filter(BarangKeluar.jam_kembali.is_(None), BarangKeluarItem.inventory_id == int(item_id)))
+        if current_user.role != 'superadmin':
+            query = query.filter(BarangKeluar.user_id == current_user.id)
+        sisa = int(jumlah)
+        for d in query.order_by(BarangKeluar.id).all():
+            ambil = min(sisa, d.sisa)
+            d.jumlah_kembali = (d.jumlah_kembali or 0) + ambil
+            sisa -= ambil
+            total += ambil
+            induk = db.session.get(BarangKeluar, d.barang_keluar_id)
+            if all(x.sisa == 0 for x in induk.items):
+                induk.jam_kembali = datetime.now()
+    db.session.commit()
+    if total:
+        catat_log('Inventory', 'Barang Kembali', f'Mengembalikan {total} barang lewat scan')
+        flash(f'{total} barang berhasil dikembalikan.', 'success')
+    else:
+        flash('Tidak ada barang yang dikembalikan.', 'warning')
+    return redirect(url_for('barang_keluar'))
+
+
+@app.route('/inventory/keluar/kembali/<int:id>', methods=['POST'])
+@login_required
+def barang_kembali(id):
+    data = db.session.get(BarangKeluar, id) or abort(404)
+    if current_user.role != 'superadmin' and data.user_id != current_user.id:
+        abort(403)
+    if not data.jam_kembali:
+        data.jam_kembali = datetime.now()
+        for d in data.items:
+            d.jumlah_kembali = d.jumlah
+        db.session.commit()
+        catat_log('Inventory', 'Barang Kembali', f'Barang keluar #{data.id} sudah kembali')
+        flash('Barang ditandai sudah kembali.', 'success')
+    return redirect(url_for('barang_keluar'))
+
+
+@app.route('/perangkat')
+@login_required
+def perangkat_login():
+    # online = masih ada aktivitas dalam 5 menit terakhir
+    query = (PerangkatLogin.query.join(User, User.id == PerangkatLogin.user_id)
+             .filter(PerangkatLogin.last_seen >= datetime.now() - timedelta(minutes=5)))
+    if current_user.role != 'superadmin':
+        query = query.filter(PerangkatLogin.user_id == current_user.id)
+    peringatan = peringatan_login_saya().all()
+    for r in peringatan:
+        r.dibaca_user = True
+    db.session.commit()
+    if current_user.role == 'superadmin':
+        riwayat = RiwayatLogin.query.order_by(RiwayatLogin.id.desc()).limit(30).all()
+        # ambil nilainya dulu supaya tanda "baru" masih tampil pada kunjungan ini
+        baru = {r.id for r in riwayat if not r.dibaca}
+        RiwayatLogin.query.filter_by(dibaca=False).update({'dibaca': True})
+        db.session.commit()
+    else:
+        riwayat = RiwayatLogin.query.filter_by(user_id=current_user.id).order_by(RiwayatLogin.id.desc()).limit(30).all()
+        baru = {r.id for r in peringatan}
+    return render_template('perangkat.html', daftar=query.order_by(PerangkatLogin.last_seen.desc()).all(),
+                           riwayat=riwayat, baru=baru)
+
+
+@app.route('/perangkat/keluarkan/<int:id>', methods=['POST'])
+@login_required
+def keluarkan_perangkat(id):
+    data = db.session.get(PerangkatLogin, id) or abort(404)
+    if current_user.role != 'superadmin' and data.user_id != current_user.id:
+        abort(403)
+    if data.token == session.get('perangkat_token'):
+        flash('Untuk perangkat ini, gunakan tombol Logout.', 'warning')
+        return redirect(url_for('perangkat_login'))
+    semua = request.form.get('semua') == '1'
+    query = PerangkatLogin.query.filter(PerangkatLogin.token.is_distinct_from(session.get('perangkat_token')))
+    query = query.filter_by(user_id=data.user_id) if semua else query.filter_by(id=id)
+    nama, perangkat = data.user.nama_lengkap, data.perangkat
+    query.delete()
+    db.session.commit()
+    catat_log('Auth', 'Logout Paksa', f'Mengeluarkan {"semua perangkat" if semua else perangkat} milik {nama}')
+    flash('Perangkat berhasil dikeluarkan.', 'success')
+    return redirect(url_for('perangkat_login'))
+
+
+@app.route('/absensi/kalender')
+@login_required
+def kalender_absen():
+    user = current_user
+    if current_user.role == 'superadmin':
+        user = db.session.get(User, request.args.get('user_id', current_user.id, type=int)) or current_user
+    try:
+        awal = datetime.strptime(request.args.get('bulan', ''), '%Y-%m')
+    except ValueError:
+        awal = datetime.now().replace(day=1)
+    bulan = awal.strftime('%Y-%m')
+    hari_ini = datetime.now().strftime('%Y-%m-%d')
+    records = {r.tanggal: r for r in Absensi.query.filter(
+        Absensi.user_id == user.id, Absensi.tanggal.like(f'{bulan}-%'))}
+    mulai = db.session.query(db.func.min(Absensi.tanggal)).filter(Absensi.user_id == user.id).scalar()
+
+    minggu = []
+    for pekan in calendar.monthcalendar(awal.year, awal.month):
+        baris = []
+        for hari in pekan:
+            if not hari:
+                baris.append(None)
+                continue
+            tgl = f'{bulan}-{hari:02d}'
+            r = records.get(tgl)
+            status, info = '', ''
+            if r and 'Izin' in (r.status or ''):
+                status, info = 'izin', r.status
+            elif r and r.jam_masuk:
+                status = 'lengkap' if r.jam_pulang else 'kurang'
+                info = f'{r.jam_masuk[:5]} - {r.jam_pulang[:5] if r.jam_pulang else "?"}'
+            elif datetime(awal.year, awal.month, hari).weekday() == 6:
+                status, info = 'libur', 'Libur'
+            elif mulai and mulai <= tgl < hari_ini:
+                status, info = 'alpa', 'Tidak masuk'
+            baris.append({'hari': hari, 'status': status, 'info': info, 'hari_ini': tgl == hari_ini})
+        minggu.append(baris)
+
+    semua = [d for b in minggu for d in b if d]
+    ringkasan = {k: sum(d['status'] == k for d in semua) for k in ('lengkap', 'kurang', 'izin', 'alpa')}
+    nomor = awal.year * 12 + awal.month - 1
+    sebelum, sesudah = [f'{n // 12:04d}-{n % 12 + 1:02d}' for n in (nomor - 1, nomor + 1)]
+    daftar_user = User.query.order_by(User.nama_lengkap).all() if current_user.role == 'superadmin' else []
+    return render_template('kalender_absen.html', minggu=minggu, ringkasan=ringkasan, user=user,
+                           daftar_user=daftar_user, bulan=bulan, sebelum=sebelum, sesudah=sesudah)
 
 
 @app.route('/gudang', methods=['GET', 'POST'])
@@ -2192,7 +2812,6 @@ def users():
         nama_lengkap = (request.form.get('nama_lengkap') or '').strip()
         password = request.form.get('password') or ''
         role = request.form.get('role') or 'karyawan'
-
         if User.query.filter_by(username=username).first():
             flash('Username sudah terdaftar, gunakan username lain!', 'danger')
         else:
@@ -2288,6 +2907,84 @@ def delete_user(id):
     return redirect(url_for('users'))
 
 
+def nilai_tanda_tangan_ba(nama_field):
+    nilai = (request.form.get(nama_field) or '').strip()
+    if not nilai:
+        return None
+    if len(nilai) > 1_500_000 or not nilai.startswith('data:image/png;base64,'):
+        raise ValueError('Format tanda tangan digital tidak valid.')
+    return nilai
+
+
+def template_nomor_wo():
+    setting = AppSetting.query.filter_by(key=WO_TEMPLATE_KEY).first()
+    return (setting.value.strip() if setting and setting.value.strip() else WO_TEMPLATE_DEFAULT)
+
+
+def nomor_wo_dari_template(template, urutan, saat=None):
+    saat = saat or datetime.now()
+    return template.format(
+        nomor=urutan,
+        bulan=f'{saat.month:02d}',
+        tahun=str(saat.year),
+    ).strip()
+
+
+def urutan_wo_berikutnya():
+    setting = AppSetting.query.filter_by(key=WO_COUNTER_KEY).first()
+    try:
+        tersimpan = int(setting.value) if setting else 0
+    except (TypeError, ValueError):
+        tersimpan = 0
+    return max(tersimpan, BeritaAcara.query.count()) + 1
+
+
+def buat_nomor_wo():
+    with _kunci_wo:
+        urutan = urutan_wo_berikutnya()
+        template = template_nomor_wo()
+        nomor = nomor_wo_dari_template(template, urutan)
+        while BeritaAcara.query.filter_by(no_wo=nomor).first():
+            urutan += 1
+            nomor = nomor_wo_dari_template(template, urutan)
+        setting = AppSetting.query.filter_by(key=WO_COUNTER_KEY).first()
+        if setting is None:
+            setting = AppSetting(key=WO_COUNTER_KEY, value=str(urutan))
+            db.session.add(setting)
+        else:
+            setting.value = str(urutan)
+        # Simpan counter di dalam lock agar dua request bersamaan tidak memakai nomor sama.
+        db.session.commit()
+        return nomor
+
+
+def migrasikan_nomor_wo_lama():
+    lama = BeritaAcara.query.filter(
+        or_(BeritaAcara.no_wo.is_(None), BeritaAcara.no_wo == '')
+    ).order_by(BeritaAcara.id.asc()).all()
+    if not lama:
+        return
+    setting = AppSetting.query.filter_by(key=WO_COUNTER_KEY).first()
+    try:
+        urutan = max(int(setting.value) if setting else 0, BeritaAcara.query.count())
+    except (TypeError, ValueError):
+        urutan = BeritaAcara.query.count()
+    template = template_nomor_wo()
+    for ba in lama:
+        urutan += 1
+        nomor = nomor_wo_dari_template(template, urutan)
+        while BeritaAcara.query.filter_by(no_wo=nomor).first():
+            urutan += 1
+            nomor = nomor_wo_dari_template(template, urutan)
+        ba.no_wo = nomor
+        ba.nomor_ba = nomor
+    if setting is None:
+        db.session.add(AppSetting(key=WO_COUNTER_KEY, value=str(urutan)))
+    else:
+        setting.value = str(urutan)
+    db.session.commit()
+
+
 @app.route('/berita-acara', methods=['GET', 'POST'])
 @login_required
 def berita_acara():
@@ -2310,20 +3007,54 @@ def berita_acara():
         kesimpulan = (request.form.get('kesimpulan') or '').strip() or None
         catatan_tambahan = (request.form.get('catatan_tambahan') or '').strip() or None
         status = (request.form.get('status') or 'Final').strip()
-        nomor_ba = (request.form.get('nomor_ba') or '').strip()
 
         if not (judul and kota and lokasi_lapangan and pihak_pertama_nama and pihak_kedua_nama and uraian_pekerjaan):
             flash('Field wajib (judul, kota, lokasi, pihak pertama/kedua, dan uraian) harus diisi!', 'danger')
             return redirect(url_for('berita_acara'))
+        try:
+            tanda_tangan = {field: nilai_tanda_tangan_ba(field) for field in
+                            ('ttd_diajukan', 'ttd_disetujui', 'ttd_diterima', 'ttd_dikerjakan')}
+        except ValueError as exc:
+            flash(str(exc), 'danger')
+            return redirect(url_for('berita_acara'))
+        try:
+            opasitas_cap = max(5, min(75, int(request.form.get('opasitas_cap') or 28)))
+        except ValueError:
+            opasitas_cap = 28
 
-        if not nomor_ba:
-            next_num = (BeritaAcara.query.count() or 0) + 1
-            now_dt = datetime.now()
-            nomor_ba = f'BA/{next_num:04d}/{now_dt.month:02d}/{now_dt.year}'
+        no_wo = buat_nomor_wo()
+        nomor_ba = no_wo
 
         ba = BeritaAcara(
             user_id=current_user.id,
             nomor_ba=nomor_ba,
+            no_wo=no_wo,
+            customer=(request.form.get('customer') or '').strip() or None,
+            tanggal_pembuatan=(request.form.get('tanggal_pembuatan') or '').strip() or None,
+            kawasan=(request.form.get('kawasan') or '').strip() or None,
+            produk_mesin=(request.form.get('produk_mesin') or '').strip() or None,
+            jenis_industri=(request.form.get('jenis_industri') or '').strip() or None,
+            subjek_json=json.dumps(request.form.getlist('subjek[]'), ensure_ascii=False),
+            subjek_lainnya=(request.form.get('subjek_lainnya') or '').strip() or None,
+            tanggal_pengajuan=(request.form.get('tanggal_pengajuan') or '').strip() or None,
+            tanggal_pelaksanaan=(request.form.get('tanggal_pelaksanaan') or '').strip() or None,
+            nama_diajukan=(request.form.get('nama_diajukan') or '').strip() or None,
+            jabatan_diajukan=(request.form.get('jabatan_diajukan') or '').strip() or None,
+            ttd_diajukan=tanda_tangan['ttd_diajukan'],
+            cap_diajukan=request.form.get('cap_diajukan') == '1',
+            nama_disetujui=(request.form.get('nama_disetujui') or '').strip() or None,
+            jabatan_disetujui=(request.form.get('jabatan_disetujui') or '').strip() or None,
+            ttd_disetujui=tanda_tangan['ttd_disetujui'],
+            cap_disetujui=request.form.get('cap_disetujui') == '1',
+            nama_diterima=(request.form.get('nama_diterima') or '').strip() or None,
+            jabatan_diterima=(request.form.get('jabatan_diterima') or '').strip() or None,
+            ttd_diterima=tanda_tangan['ttd_diterima'],
+            cap_diterima=request.form.get('cap_diterima') == '1',
+            nama_dikerjakan=(request.form.get('nama_dikerjakan') or '').strip() or None,
+            jabatan_dikerjakan=(request.form.get('jabatan_dikerjakan') or '').strip() or None,
+            ttd_dikerjakan=tanda_tangan['ttd_dikerjakan'],
+            cap_dikerjakan=request.form.get('cap_dikerjakan') == '1',
+            opasitas_cap=opasitas_cap,
             judul=judul,
             jenis_ba=jenis_ba,
             tanggal=tanggal,
@@ -2371,8 +3102,8 @@ def berita_acara():
 
         db.session.add(ba)
         db.session.commit()
-        catat_log('Berita Acara', 'Buat Berita Acara', f'Membuat {ba.nomor_ba} - {ba.judul}')
-        flash(f'Berita Acara {ba.nomor_ba} berhasil disimpan!', 'success')
+        catat_log('Berita Acara', 'Buat Berita Acara', f'Membuat Work Order {ba.no_wo} - {ba.judul}')
+        flash(f'Work Order {ba.no_wo} berhasil disimpan!', 'success')
         return redirect(url_for('berita_acara'))
 
     tgl_dari, tgl_sampai = get_date_range_args()
@@ -2381,6 +3112,33 @@ def berita_acara():
     payload_map = {
         ba.id: {
             'nomor_ba': ba.nomor_ba,
+            'no_wo': ba.no_wo or '',
+            'customer': ba.customer or '',
+            'tanggal_pembuatan': ba.tanggal_pembuatan or '',
+            'kawasan': ba.kawasan or '',
+            'produk_mesin': ba.produk_mesin or '',
+            'jenis_industri': ba.jenis_industri or '',
+            'subjek': json.loads(ba.subjek_json or '[]'),
+            'subjek_lainnya': ba.subjek_lainnya or '',
+            'tanggal_pengajuan': ba.tanggal_pengajuan or '',
+            'tanggal_pelaksanaan': ba.tanggal_pelaksanaan or '',
+            'nama_diajukan': ba.nama_diajukan or '',
+            'jabatan_diajukan': ba.jabatan_diajukan or '',
+            'ttd_diajukan': ba.ttd_diajukan or '',
+            'cap_diajukan': ba.cap_diajukan,
+            'nama_disetujui': ba.nama_disetujui or '',
+            'jabatan_disetujui': ba.jabatan_disetujui or '',
+            'ttd_disetujui': ba.ttd_disetujui or '',
+            'cap_disetujui': ba.cap_disetujui,
+            'nama_diterima': ba.nama_diterima or '',
+            'jabatan_diterima': ba.jabatan_diterima or '',
+            'ttd_diterima': ba.ttd_diterima or '',
+            'cap_diterima': ba.cap_diterima,
+            'nama_dikerjakan': ba.nama_dikerjakan or '',
+            'jabatan_dikerjakan': ba.jabatan_dikerjakan or '',
+            'ttd_dikerjakan': ba.ttd_dikerjakan or '',
+            'cap_dikerjakan': ba.cap_dikerjakan,
+            'opasitas_cap': ba.opasitas_cap or 28,
             'jenis_ba': ba.jenis_ba,
             'status': ba.status,
             'judul': ba.judul,
@@ -2413,6 +3171,9 @@ def berita_acara():
         }
         for ba in records
     }
+    wo_template = template_nomor_wo()
+    wo_next = urutan_wo_berikutnya()
+    wo_preview = nomor_wo_dari_template(wo_template, wo_next)
     return render_template(
         'berita_acara.html',
         records=records,
@@ -2420,7 +3181,38 @@ def berita_acara():
         today=datetime.now().strftime('%Y-%m-%d'),
         tgl_dari=tgl_dari,
         tgl_sampai=tgl_sampai,
+        wo_template=wo_template,
+        wo_preview=wo_preview,
+        wo_next=wo_next,
     )
+
+
+@app.route('/berita-acara/pengaturan-work-order', methods=['POST'])
+@login_required
+def simpan_template_work_order():
+    if current_user.role != 'superadmin':
+        flash('Hanya admin yang dapat mengubah format nomor Work Order.', 'danger')
+        return redirect(url_for('berita_acara'))
+    template = (request.form.get('wo_template') or '').strip()
+    if not template or '{nomor' not in template:
+        flash('Format wajib memuat token nomor, misalnya WO/{nomor:04d}/{bulan}/{tahun}.', 'danger')
+        return redirect(url_for('berita_acara'))
+    try:
+        contoh = nomor_wo_dari_template(template, urutan_wo_berikutnya())
+        if len(contoh) > 80:
+            raise ValueError
+    except (KeyError, ValueError, IndexError):
+        flash('Format Work Order tidak valid. Token yang tersedia: {nomor}, {bulan}, dan {tahun}.', 'danger')
+        return redirect(url_for('berita_acara'))
+    setting = AppSetting.query.filter_by(key=WO_TEMPLATE_KEY).first()
+    if setting is None:
+        db.session.add(AppSetting(key=WO_TEMPLATE_KEY, value=template))
+    else:
+        setting.value = template
+    db.session.commit()
+    catat_log('Berita Acara', 'Ubah Format Work Order', f'Format nomor Work Order diubah menjadi {template}')
+    flash(f'Format nomor Work Order disimpan. Contoh nomor berikutnya: {contoh}', 'success')
+    return redirect(url_for('berita_acara'))
 
 
 @app.route('/berita-acara/edit/<int:id>', methods=['POST'])
@@ -2430,8 +3222,32 @@ def edit_berita_acara(id):
     if current_user.role != 'superadmin' and ba.user_id != current_user.id:
         flash('Akses ditolak!', 'danger')
         return redirect(url_for('berita_acara'))
+    try:
+        tanda_tangan = {field: nilai_tanda_tangan_ba(field) for field in
+                        ('ttd_diajukan', 'ttd_disetujui', 'ttd_diterima', 'ttd_dikerjakan')}
+        opasitas_cap = max(5, min(75, int(request.form.get('opasitas_cap') or 28)))
+    except ValueError as exc:
+        flash(str(exc) or 'Nilai transparansi cap tidak valid.', 'danger')
+        return redirect(url_for('berita_acara'))
 
     ba.nomor_ba = (request.form.get('nomor_ba') or ba.nomor_ba).strip()
+    ba.customer = (request.form.get('customer') or '').strip() or None
+    ba.tanggal_pembuatan = (request.form.get('tanggal_pembuatan') or '').strip() or None
+    ba.kawasan = (request.form.get('kawasan') or '').strip() or None
+    ba.produk_mesin = (request.form.get('produk_mesin') or '').strip() or None
+    ba.jenis_industri = (request.form.get('jenis_industri') or '').strip() or None
+    ba.subjek_json = json.dumps(request.form.getlist('subjek[]'), ensure_ascii=False)
+    ba.subjek_lainnya = (request.form.get('subjek_lainnya') or '').strip() or None
+    ba.tanggal_pengajuan = (request.form.get('tanggal_pengajuan') or '').strip() or None
+    ba.tanggal_pelaksanaan = (request.form.get('tanggal_pelaksanaan') or '').strip() or None
+    for field in ('nama_diajukan', 'jabatan_diajukan', 'nama_disetujui', 'jabatan_disetujui',
+                  'nama_diterima', 'jabatan_diterima', 'nama_dikerjakan', 'jabatan_dikerjakan'):
+        setattr(ba, field, (request.form.get(field) or '').strip() or None)
+    for field in ('ttd_diajukan', 'ttd_disetujui', 'ttd_diterima', 'ttd_dikerjakan'):
+        setattr(ba, field, tanda_tangan[field])
+    for field in ('cap_diajukan', 'cap_disetujui', 'cap_diterima', 'cap_dikerjakan'):
+        setattr(ba, field, request.form.get(field) == '1')
+    ba.opasitas_cap = opasitas_cap
     ba.judul = (request.form.get('judul') or ba.judul).strip()
     ba.jenis_ba = (request.form.get('jenis_ba') or ba.jenis_ba).strip()
     ba.tanggal = (request.form.get('tanggal') or ba.tanggal).strip()
@@ -2480,8 +3296,8 @@ def edit_berita_acara(id):
         )
 
     db.session.commit()
-    catat_log('Berita Acara', 'Edit Berita Acara', f'Memperbarui {ba.nomor_ba} - {ba.judul}')
-    flash(f'Berita Acara {ba.nomor_ba} berhasil diperbarui!', 'success')
+    catat_log('Berita Acara', 'Edit Berita Acara', f'Memperbarui Work Order {ba.no_wo or ba.nomor_ba} - {ba.judul}')
+    flash(f'Work Order {ba.no_wo or ba.nomor_ba} berhasil diperbarui!', 'success')
     return redirect(url_for('berita_acara'))
 
 
@@ -2492,8 +3308,15 @@ def cetak_berita_acara(id):
     if current_user.role != 'superadmin' and ba.user_id != current_user.id:
         flash('Akses ditolak!', 'danger')
         return redirect(url_for('berita_acara'))
-    catat_log('Berita Acara', 'Cetak A4', f'Membuka cetak A4 {ba.nomor_ba} - {ba.judul}')
-    return render_template('cetak_berita_acara.html', data=ba)
+    catat_log('Berita Acara', 'Cetak A4', f'Membuka cetak A4 {ba.no_wo or ba.nomor_ba} - {ba.judul}')
+    try:
+        subjects = json.loads(ba.subjek_json or '[]')
+    except (TypeError, ValueError):
+        subjects = []
+    return render_template(
+        'cetak_berita_acara.html', data=ba, subjects=subjects,
+        stamp_url=url_for('static', filename='img/stampel_png.png'),
+    )
 
 
 @app.route('/berita-acara/hapus/<int:id>')
@@ -2503,12 +3326,28 @@ def hapus_berita_acara(id):
     if current_user.role != 'superadmin' and ba.user_id != current_user.id:
         flash('Akses ditolak!', 'danger')
         return redirect(url_for('berita_acara'))
-    nomor = ba.nomor_ba
+    nomor = ba.no_wo or ba.nomor_ba
     db.session.delete(ba)
     db.session.commit()
     catat_log('Berita Acara', 'Hapus Berita Acara', f'Menghapus {nomor}')
     flash(f'Berita Acara {nomor} berhasil dihapus!', 'success')
     return redirect(url_for('berita_acara'))
+
+
+def atur_pic_tiket(tiket, nilai_pic):
+    nilai_pic = nilai_pic or []
+    pic_semua = 'ALL' in nilai_pic
+    ids = []
+    if not pic_semua:
+        for nilai in nilai_pic:
+            if str(nilai).isdigit():
+                id_user = int(nilai)
+                if id_user not in ids:
+                    ids.append(id_user)
+    pengguna = User.query.filter(User.id.in_(ids)).order_by(User.nama_lengkap.asc()).all() if ids else []
+    tiket.pic_semua = pic_semua
+    tiket.assigned_users = [] if pic_semua else pengguna
+    tiket.assigned_to_id = pengguna[0].id if pengguna and not pic_semua else None
 
 
 @app.route('/tiket', methods=['GET', 'POST'])
@@ -2525,9 +3364,9 @@ def tiket_pekerjaan():
 
         next_id = (db.session.query(db.func.max(TiketPekerjaan.id)).scalar() or 0) + 1
         kode_tiket = f'TKT-{next_id:04d}'
-        assigned_raw = (request.form.get('assigned_to_id') or '').strip()
-        pic_semua = (assigned_raw == 'ALL')
-        assigned_to_id = int(assigned_raw) if (not pic_semua and assigned_raw.isdigit()) else None
+        assigned_raw = request.form.getlist('assigned_to_ids')
+        if not assigned_raw and request.form.get('assigned_to_id') is not None:
+            assigned_raw = [(request.form.get('assigned_to_id') or '').strip()]
         try:
             progress = max(0, min(100, int(request.form.get('progress') or 0)))
         except ValueError:
@@ -2548,13 +3387,13 @@ def tiket_pekerjaan():
             lokasi=(request.form.get('lokasi') or '').strip() or None,
             deadline=(request.form.get('deadline') or '').strip() or None,
             catatan_progress=(request.form.get('catatan_progress') or '').strip() or None,
-            pic_semua=pic_semua,
+            pic_semua=False,
             tampil_di_monitor=request.form.get('tampil_di_monitor') == '1',
-            assigned_to_id=assigned_to_id,
             created_by_id=current_user.id,
             dibuat_pada=datetime.now(),
             diubah_pada=datetime.now(),
         )
+        atur_pic_tiket(tkt, assigned_raw)
         db.session.add(tkt)
         db.session.commit()
         catat_log('Tiket Pekerjaan', 'Buat Tiket', f'Membuat tiket {tkt.kode_tiket} - {tkt.judul} ({tkt.prioritas})')
@@ -2571,6 +3410,7 @@ def tiket_pekerjaan():
             db.session.rollback()
     q_tkt = TiketPekerjaan.query if current_user.role == 'superadmin' else TiketPekerjaan.query.filter(
         (TiketPekerjaan.assigned_to_id == current_user.id)
+        | TiketPekerjaan.assigned_users.any(User.id == current_user.id)
         | (TiketPekerjaan.created_by_id == current_user.id)
         | (TiketPekerjaan.pic_semua.is_(True))
     )
@@ -2592,7 +3432,7 @@ def tiket_pekerjaan():
             'lokasi': t.lokasi or '',
             'deadline': t.deadline or '',
             'catatan_progress': t.catatan_progress or '',
-            'assigned_to_id': 'ALL' if t.pic_semua else (str(t.assigned_to_id) if t.assigned_to_id else ''),
+            'assigned_to_ids': ['ALL'] if t.pic_semua else [str(u.id) for u in t.assigned_users],
             'tampil_di_monitor': t.tampil_di_monitor,
         }
         for t in records
@@ -2621,7 +3461,7 @@ def tiket_pekerjaan():
 @login_required
 def edit_tiket_pekerjaan(id):
     tkt = TiketPekerjaan.query.get_or_404(id)
-    if current_user.role != 'superadmin' and not tkt.pic_semua and tkt.assigned_to_id != current_user.id and tkt.created_by_id != current_user.id:
+    if current_user.role != 'superadmin' and not tkt.pic_semua and tkt.assigned_to_id != current_user.id and not any(u.id == current_user.id for u in tkt.assigned_users) and tkt.created_by_id != current_user.id:
         flash('Akses ditolak!', 'danger')
         return redirect(url_for('tiket_pekerjaan'))
 
@@ -2641,9 +3481,10 @@ def edit_tiket_pekerjaan(id):
     tkt.catatan_progress = (request.form.get('catatan_progress') or '').strip() or None
     if current_user.role == 'superadmin':
         tkt.tampil_di_monitor = request.form.get('tampil_di_monitor') == '1'
-    assigned_raw = (request.form.get('assigned_to_id') or '').strip()
-    tkt.pic_semua = (assigned_raw == 'ALL')
-    tkt.assigned_to_id = int(assigned_raw) if (not tkt.pic_semua and assigned_raw.isdigit()) else None
+    assigned_raw = request.form.getlist('assigned_to_ids')
+    if not assigned_raw and request.form.get('assigned_to_id') is not None:
+        assigned_raw = [(request.form.get('assigned_to_id') or '').strip()]
+    atur_pic_tiket(tkt, assigned_raw)
     tkt.diubah_pada = datetime.now()
 
     db.session.commit()
@@ -2656,7 +3497,7 @@ def edit_tiket_pekerjaan(id):
 @login_required
 def selesai_tiket_pekerjaan(id):
     tkt = TiketPekerjaan.query.get_or_404(id)
-    if current_user.role != 'superadmin' and not tkt.pic_semua and tkt.assigned_to_id != current_user.id and tkt.created_by_id != current_user.id:
+    if current_user.role != 'superadmin' and not tkt.pic_semua and tkt.assigned_to_id != current_user.id and not any(u.id == current_user.id for u in tkt.assigned_users) and tkt.created_by_id != current_user.id:
         flash('Akses ditolak!', 'danger')
         return redirect(url_for('tiket_pekerjaan'))
 
@@ -2720,6 +3561,194 @@ def atur_akses_monitor_karyawan():
     status_teks = 'diaktifkan' if enabled else 'dinonaktifkan'
     flash(f'Akses Monitor Kantor untuk karyawan berhasil {status_teks}.', 'success')
     return redirect(url_for('tiket_pekerjaan'))
+
+
+def _monitor_admin_only():
+    if current_user.role != 'superadmin':
+        abort(403)
+
+
+_SERVER_MONITOR_LOCK = threading.Lock()
+_SERVER_MONITOR_STATE = {'cpu': None, 'network': None, 'disk': None, 'sample_time': None}
+_SERVER_MONITOR_HISTORY = deque(maxlen=120)
+_SERVER_PROCESS_LOCK = threading.Lock()
+_SERVER_PROCESS_CACHE = {'sample_time': 0, 'processes': [], 'count': 0}
+
+
+def _refresh_server_process_cache(total_memory):
+    global _SERVER_PROCESS_CACHE
+    sampled_at = time.monotonic()
+    try:
+        processes = []
+        for proc in psutil.process_iter(['pid', 'name', 'status']):
+            try:
+                info = proc.info
+                memory_bytes = proc.memory_info().rss
+                processes.append({'pid': info.get('pid'), 'name': info.get('name') or '(tanpa nama)',
+                                  'status': info.get('status') or '-', 'cpu_percent': proc.cpu_percent(interval=None),
+                                  'memory_percent': memory_bytes * 100 / total_memory if total_memory else 0,
+                                  'memory_bytes': memory_bytes})
+            except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+                continue
+        _SERVER_PROCESS_CACHE = {'sample_time': sampled_at, 'processes': processes, 'count': len(psutil.pids())}
+    finally:
+        _SERVER_PROCESS_LOCK.release()
+
+
+def _server_monitor_snapshot():
+    now = time.monotonic()
+    cpu = psutil.cpu_percent(interval=None)
+    cpu_cores = psutil.cpu_percent(interval=None, percpu=True)
+    frequency = psutil.cpu_freq()
+    virtual = psutil.virtual_memory()
+    swap = psutil.swap_memory()
+    memory = {'total_bytes': virtual.total, 'used_bytes': virtual.used,
+              'available_bytes': virtual.available, 'percent': virtual.percent,
+              'cached_bytes': getattr(virtual, 'cached', 0), 'buffers_bytes': getattr(virtual, 'buffers', 0)}
+    swap_data = {'total_bytes': swap.total, 'used_bytes': swap.used,
+                 'free_bytes': swap.free, 'percent': swap.percent}
+
+    root_path = os.path.abspath(os.sep)
+    root_usage = psutil.disk_usage(root_path)
+    disk_data = {'path': root_path, 'total_bytes': root_usage.total, 'used_bytes': root_usage.used,
+                 'free_bytes': root_usage.free, 'percent': root_usage.percent}
+    partitions = []
+    seen_mounts = set()
+    try:
+        for part in psutil.disk_partitions(all=False):
+            mount = part.mountpoint
+            if mount in seen_mounts: continue
+            seen_mounts.add(mount)
+            try:
+                usage = psutil.disk_usage(mount)
+                partitions.append({'device': part.device, 'mountpoint': mount, 'filesystem': part.fstype,
+                                   'total_bytes': usage.total, 'used_bytes': usage.used,
+                                   'free_bytes': usage.free, 'percent': usage.percent})
+            except (OSError, PermissionError):
+                partitions.append({'device': part.device, 'mountpoint': mount, 'filesystem': part.fstype,
+                                   'total_bytes': None, 'used_bytes': None, 'free_bytes': None, 'percent': None})
+    except (OSError, PermissionError):
+        pass
+    disk_io = []
+    try:
+        for name, counters in (psutil.disk_io_counters(perdisk=True) or {}).items():
+            disk_io.append({'device': name, 'read_bytes': counters.read_bytes, 'write_bytes': counters.write_bytes,
+                            'read_count': counters.read_count, 'write_count': counters.write_count,
+                            'read_time_ms': counters.read_time, 'write_time_ms': counters.write_time,
+                            'busy_time_ms': getattr(counters, 'busy_time', None)})
+    except (OSError, PermissionError):
+        pass
+
+    addresses = psutil.net_if_addrs()
+    stats = psutil.net_if_stats()
+    counters_by_nic = psutil.net_io_counters(pernic=True) or {}
+    network_rows = []
+    network_raw = {}
+    for name, counters in counters_by_nic.items():
+        rx = int(counters.bytes_recv)
+        tx = int(counters.bytes_sent)
+        network_raw[name] = {'rx_bytes': rx, 'tx_bytes': tx}
+        nic_stat = stats.get(name)
+        ip_addresses = []
+        for address in addresses.get(name, []):
+            if address.family == socket.AF_INET:
+                ip_addresses.append(address.address)
+        network_rows.append({
+            'name': name, 'rx_bytes': rx, 'tx_bytes': tx,
+            'rx_packets': int(getattr(counters, 'packets_recv', 0)),
+            'tx_packets': int(getattr(counters, 'packets_sent', 0)),
+            'rx_errors': int(getattr(counters, 'errin', 0)), 'tx_errors': int(getattr(counters, 'errout', 0)),
+            'rx_drops': int(getattr(counters, 'dropin', 0)), 'tx_drops': int(getattr(counters, 'dropout', 0)),
+            'is_up': bool(nic_stat.isup) if nic_stat else None,
+            'speed_mbps': int(nic_stat.speed) if nic_stat and nic_stat.speed else None,
+            'mtu': int(nic_stat.mtu) if nic_stat else None, 'ip_addresses': ip_addresses,
+        })
+
+    with _SERVER_MONITOR_LOCK:
+        previous_network = _SERVER_MONITOR_STATE['network'] or {}
+        elapsed = now - _SERVER_MONITOR_STATE['sample_time'] if _SERVER_MONITOR_STATE['sample_time'] else 0
+        for row in network_rows:
+            old = previous_network.get(row['name'], {})
+            rx_rate = max(0, row['rx_bytes'] - old.get('rx_bytes', row['rx_bytes'])) / elapsed if elapsed > 0 else 0
+            tx_rate = max(0, row['tx_bytes'] - old.get('tx_bytes', row['tx_bytes'])) / elapsed if elapsed > 0 else 0
+            row.update({'rx_bytes_sec': rx_rate, 'tx_bytes_sec': tx_rate,
+                        'rx_mbps': rx_rate * 8 / 1000000, 'tx_mbps': tx_rate * 8 / 1000000})
+        previous_disk = _SERVER_MONITOR_STATE['disk'] or {}
+        for row in disk_io:
+            old = previous_disk.get(row['device'], {})
+            row['read_bytes_sec'] = max(0, row['read_bytes'] - old.get('read_bytes', row['read_bytes'])) / elapsed if elapsed > 0 else 0
+            row['write_bytes_sec'] = max(0, row['write_bytes'] - old.get('write_bytes', row['write_bytes'])) / elapsed if elapsed > 0 else 0
+        _SERVER_MONITOR_STATE['disk'] = {row['device']: {'read_bytes': row['read_bytes'], 'write_bytes': row['write_bytes']} for row in disk_io}
+        _SERVER_MONITOR_STATE['network'] = network_raw
+        _SERVER_MONITOR_STATE['sample_time'] = now
+        active_network = [n for n in network_rows if n['name'].lower() not in {'lo', 'loopback'}]
+        sample = {'time': datetime.now().strftime('%H:%M:%S'), 'cpu': cpu, 'memory': virtual.percent,
+                  'rx_mbps': sum(n['rx_mbps'] for n in active_network),
+                  'tx_mbps': sum(n['tx_mbps'] for n in active_network)}
+        _SERVER_MONITOR_HISTORY.append(sample)
+        history = list(_SERVER_MONITOR_HISTORY)
+
+    load_average = None
+    try:
+        load_average = list(psutil.getloadavg())
+    except (AttributeError, OSError):
+        pass
+
+    if now - _SERVER_PROCESS_CACHE['sample_time'] >= 15 and _SERVER_PROCESS_LOCK.acquire(blocking=False):
+        threading.Thread(target=_refresh_server_process_cache, args=(virtual.total,), daemon=True,
+                         name='siap-monitor-process-scan').start()
+    process_cache = _SERVER_PROCESS_CACHE
+    processes = process_cache['processes']
+    process_count = len(psutil.pids())
+    processes_sampled_at = (datetime.fromtimestamp(time.time() - (now - process_cache['sample_time'])).strftime('%Y-%m-%d %H:%M:%S')
+                            if process_cache['sample_time'] else None)
+    top_cpu = sorted(processes, key=lambda item: item['cpu_percent'], reverse=True)[:8]
+    top_memory = sorted(processes, key=lambda item: item['memory_bytes'], reverse=True)[:8]
+
+    temperatures = []
+    try:
+        for name, entries in psutil.sensors_temperatures(fahrenheit=False).items():
+            for entry in entries:
+                temperatures.append({'sensor': name, 'label': entry.label or name,
+                                     'current_c': entry.current, 'high_c': entry.high,
+                                     'critical_c': entry.critical})
+    except (AttributeError, OSError, NotImplementedError):
+        pass
+    try:
+        host_ip = socket.gethostbyname(socket.gethostname())
+    except OSError:
+        host_ip = '-'
+    return {
+        'hostname': socket.gethostname(), 'platform': platform.platform(), 'ip': host_ip,
+        'sampled_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        'cpu_percent': cpu, 'cpu_cores': cpu_cores,
+        'cpu': {'logical_count': psutil.cpu_count(logical=True), 'physical_count': psutil.cpu_count(logical=False),
+                'frequency_mhz': frequency.current if frequency else None,
+                'min_frequency_mhz': frequency.min if frequency else None,
+                'max_frequency_mhz': frequency.max if frequency else None,
+                'load_average': load_average},
+        'memory': memory, 'swap': swap_data, 'disk': disk_data,
+        'partitions': partitions, 'disk_io': disk_io,
+        'uptime_seconds': max(0, time.time() - psutil.boot_time()),
+        'process_count': process_count, 'processes_sampled_at': processes_sampled_at,
+        'top_cpu_processes': top_cpu,
+        'top_memory_processes': top_memory, 'temperatures': temperatures,
+        'network': sorted(network_rows, key=lambda row: row['name'].lower()), 'history': history,
+    }
+
+
+@app.route('/monitor-komputer')
+@login_required
+def monitor_komputer():
+    _monitor_admin_only()
+    return render_template('monitor_komputer.html')
+
+
+@app.route('/api/monitoring/komputer')
+@login_required
+def api_monitor_komputer():
+    _monitor_admin_only()
+    return jsonify(_server_monitor_snapshot())
 
 
 @app.route('/admin/backup-database')
@@ -2821,6 +3850,10 @@ def hasil_kerja():
     filter_user_id = (request.args.get('user_id') or '').strip()
 
     is_admin = current_user.role == 'superadmin'
+    if is_admin:
+        # membuka halaman ini menandai semua upload sudah dilihat
+        current_user.last_seen_upload = datetime.now()
+        db.session.commit()
     q_hk = HasilKerja.query if is_admin else HasilKerja.query.filter_by(user_id=current_user.id)
     q_hk = apply_date_filter_dt(q_hk, HasilKerja.waktu_upload, tgl_dari, tgl_sampai)
     if filter_perusahaan:
@@ -3150,7 +4183,7 @@ def export_excel(modul):
         rows = apply_date_filter_str(base_q, BeritaAcara.tanggal, tgl_dari, tgl_sampai).order_by(BeritaAcara.id.desc()).all()
         data = [
             {
-                'Nomor BA': r.nomor_ba,
+                'No. Work Order': r.no_wo or r.nomor_ba,
                 'Tanggal': r.tanggal,
                 'Jenis': r.jenis_ba,
                 'Judul': r.judul,
@@ -3170,7 +4203,9 @@ def export_excel(modul):
 
     elif modul == 'tiket':
         base_q = TiketPekerjaan.query if is_admin else TiketPekerjaan.query.filter(
-            (TiketPekerjaan.assigned_to_id == current_user.id) | (TiketPekerjaan.created_by_id == current_user.id)
+            (TiketPekerjaan.assigned_to_id == current_user.id)
+            | TiketPekerjaan.assigned_users.any(User.id == current_user.id)
+            | (TiketPekerjaan.created_by_id == current_user.id)
         )
         rows = apply_date_filter_dt(base_q, TiketPekerjaan.dibuat_pada, tgl_dari, tgl_sampai).order_by(TiketPekerjaan.id.desc()).all()
         data = [
@@ -3181,7 +4216,7 @@ def export_excel(modul):
                 'Prioritas': r.prioritas,
                 'Status': r.status,
                 'Progress (%)': r.progress,
-                'PIC / Assigned': 'Semua Karyawan' if r.pic_semua else (r.assigned_to.nama_lengkap if r.assigned_to else '-'),
+                'PIC / Assigned': 'Semua Karyawan' if r.pic_semua else (', '.join(u.nama_lengkap for u in r.assigned_users) or '-'),
                 'Deadline': r.deadline or '-',
                 'Lokasi': r.lokasi or '-',
                 'Catatan Progress': r.catatan_progress or '-',
@@ -3282,12 +4317,23 @@ def export_excel(modul):
 
 def init_database():
     db.create_all()
+    # Hapus data OTP dan nomor WhatsApp lama yang hanya dipakai fitur reset password.
+    db.session.execute(text('DROP TABLE IF EXISTS reset_otp'))
+    kolom_user = [row[1] for row in db.session.execute(text('PRAGMA table_info(user)')).fetchall()]
+    if 'no_hp' in kolom_user:
+        db.session.execute(text('ALTER TABLE user DROP COLUMN no_hp'))
+    db.session.commit()
     ensure_service_columns()
     ensure_absensi_gps_columns()
     ensure_agenda_columns()
     ensure_berita_acara_columns()
+    migrasikan_nomor_wo_lama()
     ensure_tiket_columns()
+    ensure_tiket_pic_rows()
     ensure_inventory_columns()
+    ensure_barang_keluar_columns()
+    ensure_perangkat_columns()
+    ensure_riwayat_columns()
     ensure_user_notif_columns()
     if not User.query.filter_by(username='admin').first():
         admin = User(

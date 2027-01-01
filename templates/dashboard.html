@@ -102,6 +102,53 @@
     </div>
 </div>
 
+<!-- Barang Keluar -->
+<div class="card p-3 mb-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <div>
+            <h6 class="fw-bold mb-0"><i class="fa-solid fa-right-from-bracket text-warning me-2"></i>{{ 'Barang di Luar Kantor' if current_user.role == 'superadmin' else 'Barang yang Saya Bawa' }}
+                <span class="badge rounded-pill bg-warning text-dark ms-1">{{ barang_keluar_aktif|length }}</span></h6>
+            <div class="text-muted small">Belum dikembalikan</div>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            {% if barang_keluar_aktif %}<input type="search" id="cariKeluar" class="form-control form-control-sm" style="width:180px" placeholder="Cari nama / barang">{% endif %}
+            <a href="{{ url_for('barang_keluar') }}#ambil" class="btn btn-primary btn-sm"><i class="fa-solid fa-qrcode me-1"></i> Bawa</a>
+            <a href="{{ url_for('barang_keluar') }}#kembali" class="btn btn-outline-primary btn-sm"><i class="fa-solid fa-rotate-left me-1"></i> Kembalikan</a>
+        </div>
+    </div>
+    <div class="row g-3">
+        {% for r in barang_keluar_aktif %}
+        <div class="col-12 col-md-6 col-xl-4 kartu-keluar">
+            <div class="card hover-lift h-100 p-3 border-start border-4 border-warning">
+                <div class="d-flex align-items-center gap-2 mb-2">
+                    <span class="rounded-circle bg-primary text-white fw-bold d-inline-flex align-items-center justify-content-center flex-shrink-0" style="width:36px;height:36px">{{ r.user.nama_lengkap[:1]|upper }}</span>
+                    <div>
+                        <div class="fw-semibold">{{ r.user.nama_lengkap }}</div>
+                        <div class="text-muted small"><i class="fa-regular fa-clock me-1"></i>{{ r.jam_keluar.strftime('%d-%m %H:%M') }} <span class="durasi" data-sejak="{{ r.jam_keluar.isoformat() }}"></span></div>
+                    </div>
+                </div>
+                <div class="small mb-2">{{ r.keperluan }}</div>
+                <div class="d-flex flex-wrap gap-1">
+                    {% for d in r.items if d.sisa > 0 %}<span class="badge bg-secondary">{{ d.barang.kode_barang }} · {{ d.barang.nama_barang }} &times; {{ d.sisa }}</span>{% endfor %}
+                </div>
+            </div>
+        </div>
+        {% else %}
+        <div class="col-12 text-center text-muted py-3"><i class="fa-solid fa-circle-check fs-3 text-success d-block mb-2"></i>Semua barang sudah kembali.</div>
+        {% endfor %}
+    </div>
+</div>
+<script>
+document.querySelectorAll('.durasi').forEach(el => {
+    const menit = Math.max(0, Math.floor((Date.now() - new Date(el.dataset.sejak.slice(0, 19))) / 60000));
+    el.textContent = '· ' + (menit >= 1440 ? Math.floor(menit / 1440) + ' hari' : menit >= 60 ? Math.floor(menit / 60) + ' jam' : menit + ' menit') + ' lalu';
+});
+document.getElementById('cariKeluar')?.addEventListener('input', function () {
+    const q = this.value.toLowerCase();
+    document.querySelectorAll('.kartu-keluar').forEach(k => k.hidden = !k.textContent.toLowerCase().includes(q));
+});
+</script>
+
 {% if current_user.role == 'superadmin' and admin_alerts %}
     {% if admin_alerts.total_alert > 0 %}
     <div class="card border-warning border-2 p-3 p-md-4 mb-4">

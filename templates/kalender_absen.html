@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+{% block content %}
+<style>
+.kal { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:6px; }
+.kal .judul { text-align:center; font-weight:600; font-size:.8rem; }
+.kal .tgl { min-height:64px; border:1px solid var(--line); border-radius:10px; padding:4px 6px; font-size:.7rem; overflow:hidden; }
+.kal b { display:block; font-size:.95rem; }
+.lengkap { background:#16a34a; color:#fff; }
+.alpa { background:#dc2626; color:#fff; }
+.kurang { background:#facc15; color:#000; }
+.izin { background:#2563eb; color:#fff; }
+.libur { background:var(--surface-soft); color:var(--muted); }
+.kal .hari-ini { outline:3px solid var(--brand); }
+</style>
+<h4 class="fw-bold mb-3"><i class="fa-solid fa-calendar-days text-primary me-2"></i>Kalender Absen - {{ user.nama_lengkap }}</h4>
+<form method="GET" class="card p-3 mb-3">
+    <div class="d-flex flex-wrap gap-2">
+        {% if daftar_user %}
+        <select name="user_id" class="form-select form-select-sm w-auto" onchange="this.form.submit()">
+            {% for u in daftar_user %}<option value="{{ u.id }}" {{ 'selected' if u.id == user.id }}>{{ u.nama_lengkap }}</option>{% endfor %}
+        </select>
+        {% endif %}
+        <a class="btn btn-light border btn-sm" href="{{ url_for('kalender_absen', user_id=user.id, bulan=sebelum) }}">&lsaquo;</a>
+        <input type="month" name="bulan" value="{{ bulan }}" class="form-control form-control-sm w-auto" onchange="this.form.submit()">
+        <a class="btn btn-light border btn-sm" href="{{ url_for('kalender_absen', user_id=user.id, bulan=sesudah) }}">&rsaquo;</a>
+    </div>
+</form>
+<div class="d-flex flex-wrap gap-2 mb-3">
+    <span class="badge lengkap">Komplit: {{ ringkasan.lengkap }}</span>
+    <span class="badge alpa">Tidak masuk: {{ ringkasan.alpa }}</span>
+    <span class="badge kurang">Belum absen pulang: {{ ringkasan.kurang }}</span>
+    <span class="badge izin">Izin: {{ ringkasan.izin }}</span>
+</div>
+<div class="card p-2">
+    <div class="kal">
+        {% for h in ['Sen','Sel','Rab','Kam','Jum','Sab','Min'] %}<div class="judul">{{ h }}</div>{% endfor %}
+        {% for pekan in minggu %}{% for d in pekan %}
+            {% if d %}<div class="tgl {{ d.status }} {{ 'hari-ini' if d.hari_ini }}" title="{{ d.info }}"><b>{{ d.hari }}</b>{{ d.info }}</div>
+            {% else %}<div></div>{% endif %}
+        {% endfor %}{% endfor %}
+    </div>
+</div>
+{% endblock %}

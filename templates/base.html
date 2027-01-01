@@ -478,10 +478,10 @@
         </div>
 
         {% set ep = request.endpoint %}
-        {% set grp_utama = ep in ['dashboard', 'absensi', 'agenda'] %}
+        {% set grp_utama = ep in ['dashboard', 'absensi', 'agenda', 'ruang_diskusi'] %}
         {% set grp_ops = ep in ['inventory', 'gudang', 'request_barang', 'service'] %}
         {% set grp_dok = ep in ['tanda_terima', 'berita_acara', 'cetak_berita_acara', 'tiket_pekerjaan'] %}
-        {% set grp_akun = ep in ['ganti_password', 'users', 'log_aktivitas', 'backup_database'] %}
+        {% set grp_akun = ep in ['kalender_absen', 'perangkat_login', 'ganti_password', 'users', 'log_aktivitas', 'backup_database'] %}
 
         <button type="button" class="sidebar-group-btn {{ '' if grp_utama else 'collapsed' }}"
                 data-bs-toggle="collapse" data-bs-target="#grpUtama" aria-expanded="{{ 'true' if grp_utama else 'false' }}">
@@ -496,6 +496,9 @@
             </a>
             <a href="{{ url_for('agenda') }}" class="nav-link-item {{ 'active' if ep == 'agenda' else '' }}" title="Agenda Harian">
                 <i class="fa-solid fa-calendar-check"></i> <span class="nav-text">Agenda Harian</span>
+            </a>
+            <a href="{{ url_for('ruang_diskusi') }}" class="nav-link-item {{ 'active' if ep == 'ruang_diskusi' else '' }}" title="Ruang Diskusi">
+                <i class="fa-solid fa-comments"></i> <span class="nav-text">Ruang Diskusi</span>
             </a>
         </div>
 
@@ -548,6 +551,12 @@
             <span>Akun &amp; Admin</span><i class="fa-solid fa-chevron-down group-chevron"></i>
         </button>
         <div class="collapse sidebar-group-items {{ 'show' if grp_akun else '' }}" id="grpAkun">
+            <a href="{{ url_for('kalender_absen') }}" class="nav-link-item {{ 'active' if ep == 'kalender_absen' else '' }}" title="Kalender Absen">
+                <i class="fa-solid fa-calendar-days"></i> <span class="nav-text">Kalender Absen</span>
+            </a>
+            <a href="{{ url_for('perangkat_login') }}" class="nav-link-item {{ 'active' if ep == 'perangkat_login' else '' }}" title="Perangkat Login">
+                <i class="fa-solid fa-laptop"></i> <span class="nav-text">Perangkat Login</span>
+            </a>
             <a href="{{ url_for('ganti_password') }}" class="nav-link-item {{ 'active' if ep == 'ganti_password' else '' }}" title="Ganti Password">
                 <i class="fa-solid fa-key"></i> <span class="nav-text">Ganti Password</span>
             </a>
@@ -557,6 +566,9 @@
             </a>
             <a href="{{ url_for('log_aktivitas') }}" class="nav-link-item {{ 'active' if ep == 'log_aktivitas' else '' }}" title="Log Aktivitas">
                 <i class="fa-solid fa-clock-rotate-left"></i> <span class="nav-text">Log Aktivitas</span>
+            </a>
+            <a href="{{ url_for('monitor_komputer') }}" class="nav-link-item {{ 'active' if ep in ['monitor_komputer', 'api_monitor_komputer'] else '' }}" title="Monitoring Server Aplikasi">
+                <i class="fa-solid fa-server"></i> <span class="nav-text">Monitor Server</span>
             </a>
             <a href="{{ url_for('backup_database') }}"
                class="nav-link-item {{ 'active' if ep == 'backup_database' else '' }}"
@@ -918,6 +930,95 @@
             });
         }
     });
+</script>
+<!-- Tampilan HP responsif -->
+<style>
+.m-view{display:none}
+@media screen and (max-width:767.98px){
+  .m-view{display:flex;width:100%;margin:10px 0}
+  .m-view .btn{flex:1;min-height:40px;transition:none;background:var(--bs-body-bg)!important;color:var(--bs-body-color)!important;border:1px solid var(--bs-border-color)!important}
+  .m-view .btn.active{background:#2563eb!important;color:#fff!important;border-color:#2563eb!important}
+  .m-scroll table:not(.m-cards) td{white-space:nowrap}
+  table.m-cards>tbody>tr>td:has(table){padding:28px 0 8px!important;overflow-x:auto}
+  .m-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .content-wrap{padding:14px 12px!important}
+  .content-wrap .m-head{flex-direction:column;align-items:stretch!important;gap:12px!important}
+  .content-wrap .m-head .m-actions{display:grid!important;grid-template-columns:1fr 1fr;gap:8px;width:100%}
+  .m-actions>*{margin:0!important;width:100%}
+  .m-actions>:last-child:nth-child(odd){grid-column:1/-1}
+  .m-actions .btn{width:100%;height:100%;min-height:44px;display:flex;align-items:center;justify-content:center;gap:6px}
+  .dataTables_wrapper .row>*{text-align:left!important}
+  .dataTables_length label,.dataTables_filter label{display:flex;align-items:center;gap:8px;width:100%}
+  .dataTables_length select{width:90px!important}
+  .dataTables_filter input{flex:1;margin:0!important;min-width:0}
+  .dataTables_paginate .pagination{justify-content:center!important;flex-wrap:wrap}
+  table.m-cards,table.m-cards>tbody,table.m-cards>thead,table.m-cards>thead>tr{display:block;width:100%!important}
+  table.m-cards>thead th{display:none}
+  table.m-cards>thead th.m-all{display:block;border:0}
+  table.m-cards>thead th.m-all::after{content:" Pilih semua"}
+  table.m-cards>tbody>tr{display:block;border:1px solid var(--bs-border-color);border-radius:14px;padding:6px 12px;margin-bottom:12px;box-shadow:0 2px 8px rgba(15,23,42,.06)}
+  table.m-cards>tbody>tr>td{display:block;position:relative;width:auto!important;min-height:38px;padding:8px 0 8px 40%!important;text-align:left!important;border-width:0 0 1px;white-space:normal!important;overflow-wrap:anywhere}
+  table.m-cards>tbody>tr>td:last-child{border:0}
+  table.m-cards>tbody>tr>td::before{content:attr(data-label);position:absolute;left:0;top:9px;width:36%;font-size:11px;font-weight:700;text-transform:uppercase;opacity:.6}
+  table.m-cards>tbody>tr>td[data-label=""],table.m-cards>tbody>tr>td[colspan]{padding-left:0!important}
+  table.m-cards>tbody>tr>td[colspan]::before{display:none}
+  .modal-dialog{margin:8px}
+  .modal-footer .btn{flex:1}
+}
+</style>
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const tabel = [];
+  let sudahAdaTombol = false;
+  function pilihTampilan(mode) {
+    tabel.forEach(t => t.classList.toggle('m-cards', mode !== 'samping'));
+    document.querySelectorAll('.m-view .btn').forEach(b => {
+      const aktif = b.dataset.mode === mode;
+      b.classList.toggle('active', aktif);
+      b.setAttribute('aria-pressed', aktif);
+    });
+    try { localStorage.setItem('mTampilanTabel', mode); } catch (e) {}
+  }
+  document.querySelectorAll('.content-wrap .d-flex.justify-content-between').forEach(h => {
+    if (!h.querySelector('h1,h2,h3,h4') || !h.querySelector('.btn')) return;
+    h.classList.add('m-head');
+    [...h.children].slice(1).forEach(c => { if (!c.matches('.btn') && c.querySelector('.btn')) c.classList.add('m-actions'); });
+  });
+  document.querySelectorAll('.content-wrap table').forEach(t => {
+    // tabel di dalam tabel atau pop up dibiarkan apa adanya
+    if (t.parentElement.closest('table, .modal')) return;
+    if (!t.tHead || t.tHead.rows.length !== 1 || !t.tBodies[0]) return;
+    const th = [...t.tHead.rows[0].cells];
+    const nama = th.map(c => c.textContent.trim());
+    // kalender / matriks tanggal tetap berbentuk tabel
+    if (th.length > 14 || th.some(c => c.colSpan > 1) || nama.some(n => /^(sen|sel|rab|min|senin|minggu)$/i.test(n))) return;
+    th.forEach(c => { if (c.querySelector('input[type=checkbox]')) c.classList.add('m-all'); });
+    t.parentElement.classList.add('m-scroll');
+    const bar = document.createElement('div');
+    bar.className = 'btn-group m-view';
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', 'Pilih tampilan tabel');
+    [['bawah', 'Ke bawah'], ['samping', 'Ke samping']].forEach(([mode, teks]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn btn-outline-primary btn-sm';
+      b.dataset.mode = mode;
+      b.textContent = teks;
+      b.addEventListener('click', () => pilihTampilan(mode));
+      bar.appendChild(b);
+    });
+    const acuan = t.closest('.dataTables_wrapper') || t.closest('.table-responsive') || t;
+    if (!sudahAdaTombol) { acuan.before(bar); sudahAdaTombol = true; }
+    const beriLabel = () => t.querySelectorAll(':scope > tbody > tr').forEach(r =>
+      [...r.cells].forEach((c, i) => c.setAttribute('data-label', nama[i] || '')));
+    beriLabel();
+    new MutationObserver(beriLabel).observe(t.tBodies[0], { childList: true });
+    tabel.push(t);
+  });
+  let awal = 'bawah';
+  try { awal = localStorage.getItem('mTampilanTabel') || awal; } catch (e) {}
+  pilihTampilan(awal);
+});
 </script>
 </body>
 </html>

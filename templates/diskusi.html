@@ -1,0 +1,211 @@
+{% extends 'base.html' %}
+{% block content %}
+<style>
+    .discussion-card { min-height: min(72vh, 760px); display: flex; flex-direction: column; }
+    .discussion-messages { flex: 1; min-height: 320px; max-height: 62vh; overflow-y: auto; padding: 1rem; background: #f8fafc; }
+    .discussion-message { display: flex; flex-direction: column; align-items: flex-start; margin-bottom: 1rem; }
+    .discussion-message.mine { align-items: flex-end; }
+    .discussion-meta { display: flex; gap: .55rem; margin-bottom: .25rem; color: #64748b; font-size: .75rem; }
+    .discussion-author { color: #334155; font-weight: 700; }
+    .discussion-bubble { max-width: min(85%, 720px); padding: .65rem .85rem; border: 1px solid #e2e8f0; border-radius: 1rem 1rem 1rem .25rem; background: #fff; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .discussion-message.mine .discussion-bubble { border-color: #bfdbfe; border-radius: 1rem 1rem .25rem 1rem; background: #eff6ff; }
+    @media (max-width: 576px) {
+        .discussion-card { min-height: 70vh; }
+        .discussion-messages { min-height: 280px; max-height: 56vh; padding: .75rem; }
+        .discussion-bubble { max-width: 92%; }
+    }
+</style>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h4 class="fw-bold mb-0"><i class="fa-solid fa-comments text-primary me-1"></i> Ruang Diskusi Bersama</h4>
+        <div class="text-muted small">Bagikan informasi dan berdiskusi dengan seluruh tim.</div>
+    </div>
+    <span class="badge rounded-pill bg-success-subtle text-success"><i class="fa-solid fa-circle me-1"></i> Pesan tersimpan</span>
+</div>
+
+<div class="card border-0 shadow-sm rounded-4 overflow-hidden discussion-card">
+    <div class="px-3 py-2 border-bottom bg-white small text-muted">
+        Semua pengguna yang masuk dapat membaca dan mengirim pesan. Pembaruan otomatis setiap beberapa detik.
+    </div>
+    <div id="discussionMessages" class="discussion-messages" data-last-id="{{ messages[-1].id if messages else 0 }}" aria-live="polite">
+        {% for message in messages %}
+        <article class="discussion-message {{ 'mine' if message.user_id == current_user.id else '' }}">
+            <div class="discussion-meta">
+                <span class="discussion-author">{{ message.nama_pengirim }}</span>
+                <time>{{ message.dibuat_pada.strftime('%d-%m-%Y %H:%M') }}</time>
+            </div>
+            {% if message.isi %}
+            <div class="discussion-bubble">{{ message.isi }}</div>
+            {% endif %}
+            {% if message.attachment %}
+            <a class="small mt-1" href="{{ url_for('unduh_lampiran_diskusi', attachment_id=message.attachment.id) }}">
+                <i class="fa-solid fa-paperclip me-1"></i>{{ message.attachment.nama_asli }}
+            </a>
+            {% endif %}
+        </article>
+        {% else %}
+        <div id="discussionEmpty" class="text-center text-muted py-5">
+            <i class="fa-regular fa-comments fs-2 d-block mb-2"></i>
+            Belum ada pesan. Mulai diskusi bersama tim.
+        </div>
+        {% endfor %}
+    </div>
+    <div id="discussionStatus" class="px-3 pt-2 small" role="status" aria-live="polite"></div>
+    <form id="discussionForm" class="p-3 border-top bg-white">
+        <label class="form-label small fw-semibold" for="discussionInput">Pesan</label>
+        <div class="d-flex align-items-end gap-2">
+            <textarea id="discussionInput" class="form-control" rows="2" maxlength="2000" placeholder="Tulis pesan untuk tim..."></textarea>
+            <button id="discussionSend" type="submit" class="btn btn-primary px-3">
+                <i class="fa-solid fa-paper-plane me-1"></i><span class="d-none d-sm-inline">Kirim</span>
+            </button>
+        </div>
+        <div class="mt-2">
+            <label class="btn btn-light border btn-sm" for="discussionAttachment">
+                <i class="fa-solid fa-paperclip me-1"></i>Lampirkan file
+            </label>
+            <input id="discussionAttachment" class="visually-hidden" type="file"
+                   accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.txt,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx">
+            <span id="discussionAttachmentName" class="small text-muted ms-1">Maks. 15 MB</span>
+        </div>
+        <div class="form-text">Pesan maksimal 2.000 karakter. File: PDF, Office, teks, CSV, atau gambar (maks. 15 MB).</div>
+    </form>
+</div>
+
+<script>
+(() => {
+    const messagesEl = document.getElementById('discussionMessages');
+    const form = document.getElementById('discussionForm');
+    const input = document.getElementById('discussionInput');
+    const attachmentInput = document.getElementById('discussionAttachment');
+    const attachmentName = document.getElementById('discussionAttachmentName');
+    const sendButton = document.getElementById('discussionSend');
+    const statusEl = document.getElementById('discussionStatus');
+    const apiUrl = {{ url_for('api_ruang_diskusi') | tojson }};
+    let lastId = Number(messagesEl.dataset.lastId) || 0;
+    let polling = false;
+
+    function showStatus(message, isError) {
+        statusEl.textContent = message;
+        statusEl.className = `px-3 pt-2 small ${isError ? 'text-danger' : 'text-success'}`;
+    }
+
+    function addMessage(message) {
+        const id = Number(message.id);
+        if (!Number.isSafeInteger(id) || id <= lastId) return;
+
+        const emptyState = document.getElementById('discussionEmpty');
+        if (emptyState) emptyState.remove();
+
+        const article = document.createElement('article');
+        article.className = `discussion-message ${message.milik_saya ? 'mine' : ''}`;
+        const meta = document.createElement('div');
+        meta.className = 'discussion-meta';
+        const author = document.createElement('span');
+        author.className = 'discussion-author';
+        author.textContent = message.nama_pengirim;
+        const time = document.createElement('time');
+        time.textContent = message.waktu;
+        meta.append(author, time);
+        article.append(meta);
+        if (message.isi) {
+            const bubble = document.createElement('div');
+            bubble.className = 'discussion-bubble';
+            bubble.textContent = message.isi;
+            article.append(bubble);
+        }
+        if (message.lampiran) {
+            const attachment = document.createElement('a');
+            attachment.className = 'small mt-1';
+            attachment.href = message.lampiran.url;
+            const icon = document.createElement('i');
+            icon.className = 'fa-solid fa-paperclip me-1';
+            attachment.append(icon, document.createTextNode(message.lampiran.nama));
+            article.append(attachment);
+        }
+        messagesEl.append(article);
+        lastId = id;
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    async function pollMessages() {
+        if (polling) return;
+        polling = true;
+        try {
+            const response = await fetch(`${apiUrl}?after_id=${lastId}`, {
+                headers: { 'Accept': 'application/json' },
+                cache: 'no-store'
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || 'Gagal memuat pesan.');
+            result.messages.forEach(addMessage);
+            const pesanDariOrangLain = result.messages.filter((message) => !message.milik_saya);
+            if (pesanDariOrangLain.length && typeof window.showChatNotification === 'function') {
+                window.showChatNotification(
+                    pesanDariOrangLain[pesanDariOrangLain.length - 1].nama_pengirim,
+                    pesanDariOrangLain.length
+                );
+            }
+            if (result.messages.length) statusEl.textContent = '';
+        } catch (error) {
+            console.error(error);
+            showStatus('Tidak dapat memperbarui diskusi. Periksa koneksi dan coba lagi.', true);
+        } finally {
+            polling = false;
+        }
+    }
+
+    attachmentInput.addEventListener('change', () => {
+        attachmentName.textContent = attachmentInput.files.length
+            ? attachmentInput.files[0].name
+            : 'Maks. 15 MB';
+    });
+
+    form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const isi = input.value.trim();
+        const lampiran = attachmentInput.files[0];
+        if (!isi && !lampiran) {
+            showStatus('Tulis pesan atau pilih file untuk dikirim.', true);
+            input.focus();
+            return;
+        }
+
+        sendButton.disabled = true;
+        try {
+            let body;
+            const headers = { 'Accept': 'application/json' };
+            if (lampiran) {
+                body = new FormData();
+                body.append('isi', isi);
+                body.append('lampiran', lampiran);
+            } else {
+                headers['Content-Type'] = 'application/json';
+                body = JSON.stringify({ isi });
+            }
+            const response = await fetch(apiUrl, {
+                method: 'POST',
+                headers,
+                body
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(result.error || 'Pesan gagal dikirim.');
+            input.value = '';
+            attachmentInput.value = '';
+            attachmentName.textContent = 'Maks. 15 MB';
+            showStatus('Pesan terkirim.', false);
+            await pollMessages();
+            input.focus();
+        } catch (error) {
+            console.error(error);
+            showStatus(error.message || 'Pesan gagal dikirim. Coba lagi.', true);
+        } finally {
+            sendButton.disabled = false;
+        }
+    });
+
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    window.setInterval(pollMessages, 4000);
+})();
+</script>
+{% endblock %}

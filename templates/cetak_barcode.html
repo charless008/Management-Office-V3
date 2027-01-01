@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Studio Barcode Inventory</title>
+<style id="ukuranKertas"></style>
+<style>
+    :root { --label-size: 28mm; --ink: #14213d; --muted: #64748b; --blue: #2563eb; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #edf2f8; color: var(--ink); font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .studio { min-height: 100vh; }
+    .top { color: #fff; padding: 24px clamp(16px, 4vw, 56px) 74px; background: radial-gradient(circle at 90% 10%, #5279f4 0, transparent 28%), linear-gradient(125deg, #101b37, #243d75); }
+    .topline { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .brand { display: flex; align-items: center; gap: 11px; font-size: 16px; font-weight: 800; letter-spacing: .02em; }
+    .brand-mark { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 12px; color: #dbeafe; background: #ffffff20; font-size: 20px; }
+    .top h1 { margin: 25px 0 7px; font-size: clamp(24px, 4vw, 38px); letter-spacing: -.04em; }
+    .top p { margin: 0; color: #c9d7f4; font-size: 14px; }
+    .back { color: #fff; text-decoration: none; padding: 9px 13px; border: 1px solid #ffffff45; border-radius: 10px; font-size: 13px; }
+    .panel { width: min(1100px, calc(100% - 28px)); margin: -45px auto 22px; position: relative; background: #fff; border: 1px solid #e1e8f2; border-radius: 18px; box-shadow: 0 18px 45px #1e293b18; padding: 20px; }
+    .controls { display: grid; grid-template-columns: repeat(3, minmax(150px, 1fr)) minmax(240px, 1.35fr) auto; gap: 14px; align-items: end; }
+    .control { min-width: 0; }
+    .control label, .control-title { display: block; color: #53647e; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .07em; margin-bottom: 7px; }
+    select { width: 100%; height: 42px; border: 1px solid #d7e0ec; border-radius: 10px; color: #14213d; background: #f8fafd; padding: 0 11px; font: inherit; font-size: 13px; }
+    .size-line { display: flex; align-items: center; gap: 9px; height: 42px; }
+    .step { flex: 0 0 34px; height: 34px; border: 1px solid #d7e0ec; border-radius: 9px; background: #f8fafd; color: #243d75; font-size: 19px; cursor: pointer; }
+    input[type=range] { min-width: 30px; width: 100%; accent-color: var(--blue); }
+    .size-value { min-width: 48px; padding: 6px 8px; border-radius: 8px; background: #eff6ff; color: #1d4ed8; text-align: center; font-size: 12px; font-weight: 800; }
+    .print { height: 42px; padding: 0 19px; border: 0; border-radius: 11px; color: #fff; background: linear-gradient(135deg, #2563eb, #4f46e5); box-shadow: 0 7px 16px #2563eb35; font-size: 13px; font-weight: 800; cursor: pointer; white-space: nowrap; }
+    .print:hover { filter: brightness(1.06); transform: translateY(-1px); }
+    .summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid #edf1f6; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #e2e8f0; border-radius: 999px; padding: 6px 10px; background: #f8fafc; color: #475569; font-size: 11px; font-weight: 700; }
+    .pill b { color: #172554; }
+    #peringatan { width: 100%; color: #a94412; font-size: 12px; }
+    #lembar { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: flex-start; gap: 3mm; width: min(1100px, calc(100% - 28px)); margin: 0 auto 40px; padding: 18px; border: 1px solid #e1e8f2; border-radius: 18px; background: #fff; box-shadow: 0 8px 28px #1e293b0b; }
+    .label { flex: 0 0 var(--label-size); width: var(--label-size); height: var(--label-size); background: #fff; color: #000; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1mm; border: 1px solid #e2e8f0; border-radius: 2mm; padding: 1.2mm; }
+    .kode { max-width: 100%; text-align: center; white-space: nowrap; overflow: hidden; line-height: 1.05; font-size: clamp(5pt, calc(var(--label-size) * .25), 9pt); font-weight: 700; }
+    .qr { display: block; width: 72%; height: 72%; }
+    .garis { display: block; width: 92%; height: 54%; }
+    .empty { width: 100%; padding: 48px 15px; text-align: center; color: #64748b; }
+    .empty-icon { font-size: 34px; margin-bottom: 8px; }
+    @media (max-width: 900px) { .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); } .print { width: 100%; } }
+    @media (max-width: 560px) {
+        .top { padding: 17px 16px 65px; }
+        .top h1 { margin-top: 20px; }
+        .back { padding: 8px 10px; }
+        .panel { width: calc(100% - 20px); padding: 15px; border-radius: 15px; }
+        .controls { grid-template-columns: 1fr 1fr; gap: 12px 10px; }
+        .control.size-control, .print { grid-column: 1 / -1; }
+        #lembar { width: calc(100% - 20px); padding: 12px; gap: 2.5mm; border-radius: 15px; }
+    }
+    @media print {
+        body { background: #fff; }
+        .top, .panel { display: none !important; }
+        #lembar { width: auto; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; gap: 2mm; }
+        .label { border: 0; border-radius: 0; outline: .2mm dashed #bbb; break-inside: avoid; }
+        body.roll #lembar { display: block; }
+        body.roll .label { break-after: page; }
+        body.roll .label:last-child { break-after: auto; }
+        body.a4 #lembar { padding: 0; }
+    }
+</style>
+</head>
+<body class="a4">
+<div class="studio">
+    <header class="top">
+        <div class="topline">
+            <div class="brand"><span class="brand-mark">▦</span><span>INVENTORY STUDIO</span></div>
+            <a class="back" href="{{ url_for('inventory') }}">← Kembali ke Inventory</a>
+        </div>
+        <h1>Studio Barcode</h1>
+        <p>Atur format, jumlah, dan ukuran label. Preview akan berubah langsung sebelum dicetak.</p>
+    </header>
+    <section class="panel" aria-label="Pengaturan barcode">
+        <div class="controls">
+            <div class="control">
+                <label for="jenis">Format kode</label>
+                <select id="jenis">
+                    <option value="qr">QR Code</option>
+                    <option value="code128">Barcode garis · Code 128</option>
+                </select>
+            </div>
+            <div class="control">
+                <label for="kertas">Media cetak</label>
+                <select id="kertas">
+                    <option value="roll">Label roll</option>
+                    <option value="a4">Kertas A4</option>
+                </select>
+            </div>
+            <div class="control">
+                <label for="salinan">Jumlah label</label>
+                <select id="salinan">
+                    <option value="satu">1 per barang</option>
+                    <option value="stok">Sesuai jumlah barang</option>
+                </select>
+            </div>
+            <div class="control size-control">
+                <label for="ukuran">Ukuran label</label>
+                <div class="size-line">
+                    <button class="step" id="kecilkan" type="button" aria-label="Perkecil label">−</button>
+                    <input id="ukuran" type="range" min="15" max="60" step="1" value="28" aria-label="Ukuran label dalam milimeter">
+                    <button class="step" id="besarkan" type="button" aria-label="Perbesar label">+</button>
+                    <output class="size-value" id="ukuranNilai">28 mm</output>
+                </div>
+            </div>
+            <button class="print" id="cetak" type="button">▣ &nbsp; Cetak Barcode</button>
+        </div>
+        <div class="summary">
+            <span class="pill">Label <b id="total">0</b></span>
+            <span class="pill">Format <b id="formatAktif">QR Code</b></span>
+            <span class="pill">Skala cetak <b>100%</b></span>
+            <div id="peringatan"></div>
+        </div>
+    </section>
+    <main id="lembar" aria-live="polite"></main>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script>
+const barang = {{ items|tojson }};
+const $ = id => document.getElementById(id);
+
+function elemen(kelas, teks) {
+    const el = document.createElement('div');
+    el.className = kelas;
+    if (teks) el.textContent = teks;
+    return el;
+}
+
+function simbol(kode, jenis, masalah) {
+    if (jenis === 'qr') {
+        const qr = qrcode(0, 'M');
+        qr.addData(unescape(encodeURIComponent(kode)));
+        qr.make();
+        const wadah = elemen('');
+        wadah.innerHTML = qr.createSvgTag({cellSize: 1, margin: 2, scalable: true});
+        wadah.firstChild.setAttribute('class', 'qr');
+        return wadah.firstChild;
+    }
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    try {
+        JsBarcode(svg, kode, {format: 'CODE128', width: 1, height: 72, displayValue: false,
+                              margin: 0, marginLeft: 8, marginRight: 8});
+    } catch (e) {
+        masalah.add(kode + ' (tidak bisa dibuat Code 128)');
+        return elemen('kode', 'Gunakan QR');
+    }
+    const lebar = parseFloat(svg.getAttribute('width'));
+    if (28 / lebar < 0.19) masalah.add(kode + ' (garis rapat; coba perbesar label atau gunakan QR)');
+    svg.setAttribute('class', 'garis');
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    return svg;
+}
+
+function gambar() {
+    const jenis = $('jenis').value, kertas = $('kertas').value;
+    const ukuran = Number($('ukuran').value);
+    const masalah = new Set();
+    let total = 0;
+    $('lembar').innerHTML = '';
+    document.documentElement.style.setProperty('--label-size', ukuran + 'mm');
+    $('ukuranNilai').textContent = ukuran + ' mm';
+    $('formatAktif').textContent = jenis === 'qr' ? 'QR Code' : 'Code 128';
+
+    if (!barang.length) {
+        const kosong = elemen('empty');
+        kosong.innerHTML = '<div class="empty-icon">▦</div><b>Tidak ada barang untuk dibuatkan barcode</b><div style="margin-top:6px">Pilih barang dari halaman inventory lalu buka Studio Barcode.</div>';
+        $('lembar').append(kosong);
+    }
+    barang.forEach(b => {
+        const n = $('salinan').value === 'stok' ? Math.max(1, Number(b.jumlah) || 1) : 1;
+        for (let i = 0; i < n; i++) {
+            const label = elemen('label');
+            label.append(simbol(b.kode, jenis, masalah), elemen('kode', b.kode));
+            $('lembar').append(label);
+            total++;
+        }
+    });
+    document.body.className = kertas;
+    $('ukuranKertas').textContent = kertas === 'roll'
+        ? `@page { size: ${ukuran}mm ${ukuran}mm; margin: 0; }`
+        : '@page { size: A4; margin: 10mm; }';
+    $('total').textContent = total.toLocaleString('id-ID');
+    $('peringatan').textContent = masalah.size ? 'Perhatian: ' + [...masalah].join(', ') : '';
+}
+
+['jenis', 'kertas', 'salinan', 'ukuran'].forEach(id => $(id).addEventListener('input', gambar));
+$('kecilkan').addEventListener('click', () => { $('ukuran').value = Math.max(15, Number($('ukuran').value) - 1); gambar(); });
+$('besarkan').addEventListener('click', () => { $('ukuran').value = Math.min(60, Number($('ukuran').value) + 1); gambar(); });
+$('cetak').addEventListener('click', () => window.print());
+gambar();
+</script>
+</body>
+</html>
